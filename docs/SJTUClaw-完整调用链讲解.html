@@ -1,0 +1,772 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="SJTUClaw 完整调用链讲解：从用户输入到最终回答，追踪 Session、Context、LLM、Tool、Approval、Scheduler、Skill、附件与下载之间的实例传递。">
+  <title>SJTUClaw 完整调用链讲解</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f4f7f6;
+      --surface: #ffffff;
+      --surface-2: #edf3f1;
+      --surface-3: #e3ece9;
+      --ink: #17211f;
+      --muted: #5b6965;
+      --faint: #7b8985;
+      --line: #ccd8d4;
+      --line-strong: #9fb1ab;
+      --accent: #0b7161;
+      --accent-strong: #07594c;
+      --accent-soft: #d9eee8;
+      --accent-ink: #064b40;
+      --warning: #9b6509;
+      --warning-soft: #fff1cf;
+      --danger: #ad3f3f;
+      --danger-soft: #fbe7e5;
+      --code: #15221f;
+      --code-ink: #e7f1ed;
+      --shadow: 0 14px 40px rgba(34, 62, 54, .08);
+      --radius: 10px;
+      --sidebar: 292px;
+      --content: 1120px;
+    }
+
+    html[data-theme="dark"] {
+      color-scheme: dark;
+      --bg: #101513;
+      --surface: #171e1b;
+      --surface-2: #1e2925;
+      --surface-3: #26332e;
+      --ink: #e6eeeb;
+      --muted: #a8b5b0;
+      --faint: #7e8c87;
+      --line: #34443e;
+      --line-strong: #53675f;
+      --accent: #54b8a1;
+      --accent-strong: #79cbb8;
+      --accent-soft: #173d34;
+      --accent-ink: #a8e4d5;
+      --warning: #e3b65a;
+      --warning-soft: #3e3118;
+      --danger: #e17a74;
+      --danger-soft: #452525;
+      --code: #0c1210;
+      --code-ink: #dce9e4;
+      --shadow: 0 18px 46px rgba(0, 0, 0, .24);
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; scroll-padding-top: 22px; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font: 15.5px/1.78 "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", system-ui, sans-serif;
+      text-rendering: optimizeLegibility;
+    }
+    button, input { font: inherit; }
+    button { color: inherit; }
+    a { color: var(--accent-strong); text-decoration-thickness: 1px; text-underline-offset: 3px; }
+    a:hover { color: var(--accent); }
+    code, pre, .mono { font-family: "Cascadia Mono", "JetBrains Mono", Consolas, monospace; }
+    code { padding: .1em .34em; border-radius: 4px; background: var(--surface-2); color: var(--accent-ink); font-size: .9em; }
+    pre {
+      position: relative;
+      max-width: 100%;
+      overflow: auto;
+      margin: 14px 0 0;
+      padding: 18px 20px;
+      border: 1px solid #2f423c;
+      border-radius: var(--radius);
+      background: var(--code);
+      color: var(--code-ink);
+      font-size: 12.5px;
+      line-height: 1.65;
+      tab-size: 2;
+    }
+    pre code { padding: 0; background: transparent; color: inherit; font-size: 1em; }
+    h1, h2, h3, h4 { line-height: 1.28; text-wrap: balance; }
+    h1 { margin: 10px 0 18px; font-size: clamp(37px, 5vw, 62px); letter-spacing: -.045em; }
+    h2 { margin: 0; font-size: clamp(27px, 3vw, 38px); letter-spacing: -.028em; }
+    h3 { margin: 26px 0 9px; font-size: 20px; }
+    h4 { margin: 0 0 7px; font-size: 15px; }
+    p { margin: 10px 0; }
+    ul, ol { padding-left: 22px; }
+    li + li { margin-top: 5px; }
+    table { border-spacing: 0; }
+    ::selection { background: var(--accent-soft); color: var(--ink); }
+    :focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 65%, transparent); outline-offset: 2px; }
+
+    .progress {
+      position: fixed;
+      inset: 0 0 auto 0;
+      z-index: 20;
+      width: 100%;
+      height: 3px;
+      background: var(--accent);
+      transform: scaleX(0);
+      transform-origin: left center;
+      animation: reading-progress linear;
+      animation-timeline: scroll(root);
+    }
+    @keyframes reading-progress { to { transform: scaleX(1); } }
+    .layout { display: grid; grid-template-columns: var(--sidebar) minmax(0, 1fr); max-width: 1660px; margin: 0 auto; }
+    .sidebar {
+      position: sticky;
+      top: 0;
+      height: 100dvh;
+      padding: 24px 19px;
+      overflow-y: auto;
+      border-right: 1px solid var(--line);
+      background: color-mix(in srgb, var(--surface) 94%, transparent);
+      backdrop-filter: blur(14px);
+    }
+    .brand { display: grid; grid-template-columns: 42px 1fr; gap: 11px; align-items: center; margin-bottom: 18px; }
+    .brand-mark { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 9px; background: var(--accent); color: #fff; font: 800 13px/1 monospace; }
+    .brand strong { display: block; font-size: 14px; }
+    .brand span { display: block; color: var(--muted); font-size: 11px; }
+    .search-wrap { margin: 12px 0 16px; }
+    .search-wrap label { display: block; margin: 0 0 6px; color: var(--muted); font-size: 11px; font-weight: 700; }
+    .search-wrap input {
+      width: 100%;
+      padding: 9px 10px;
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      background: var(--bg);
+      color: var(--ink);
+    }
+    .search-status { min-height: 20px; margin-top: 5px; color: var(--faint); font-size: 11px; }
+    .nav-group { margin: 17px 0 7px; padding: 0 7px; color: var(--faint); font-size: 10px; font-weight: 800; letter-spacing: .08em; }
+    .toc { list-style: none; margin: 0; padding: 0; }
+    .toc a { display: grid; grid-template-columns: 28px 1fr; gap: 5px; padding: 6px 8px; border-radius: 6px; color: var(--muted); text-decoration: none; font-size: 12px; line-height: 1.45; }
+    .toc a:hover, .toc a.active { background: var(--accent-soft); color: var(--accent-ink); }
+    .toc .nav-num { color: var(--faint); font-family: monospace; }
+    .side-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); }
+    .small-btn { min-height: 34px; padding: 7px 9px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); cursor: pointer; font-size: 11px; }
+    .small-btn:hover { border-color: var(--accent); background: var(--accent-soft); }
+
+    main { min-width: 0; padding: 48px clamp(24px, 5vw, 82px) 100px; }
+    .document { min-width: 0; max-width: var(--content); }
+    .hero { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(330px, .9fr); gap: clamp(32px, 6vw, 78px); align-items: center; min-height: min(760px, calc(100dvh - 96px)); padding-bottom: 54px; border-bottom: 1px solid var(--line); }
+    .kicker { color: var(--accent); font: 800 12px/1.3 monospace; letter-spacing: .09em; }
+    .lead { max-width: 710px; color: var(--muted); font-size: 18px; line-height: 1.75; }
+    .hero-actions { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 24px; }
+    .button { display: inline-flex; align-items: center; justify-content: center; min-height: 42px; padding: 9px 15px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); color: var(--ink); text-decoration: none; font-weight: 700; }
+    .button.primary { border-color: var(--accent); background: var(--accent); color: #fff; }
+    .button:hover { transform: translateY(-1px); box-shadow: var(--shadow); }
+    .button:active { transform: translateY(0); }
+    .hero-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 28px; }
+    .hero-fact { padding-top: 11px; border-top: 2px solid var(--line); }
+    .hero-fact strong { display: block; font: 800 23px/1.2 monospace; }
+    .hero-fact span { color: var(--muted); font-size: 11px; }
+    .hero-map { padding: 20px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); }
+    .hero-map h2 { margin-bottom: 15px; font-size: 16px; letter-spacing: 0; }
+    .map-lane { display: grid; grid-template-columns: 86px 1fr; gap: 10px; align-items: stretch; padding: 9px 0; border-top: 1px solid var(--line); }
+    .map-lane:first-of-type { border-top: 0; }
+    .lane-name { padding-top: 8px; color: var(--faint); font: 700 10px/1.4 monospace; }
+    .lane-body { display: flex; flex-wrap: wrap; gap: 6px; }
+    .map-node { padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); font-size: 11px; }
+    .map-node.core { border-color: color-mix(in srgb, var(--accent) 52%, var(--line)); background: var(--accent-soft); color: var(--accent-ink); font-weight: 800; }
+
+    .chapter { margin-top: 74px; scroll-margin-top: 24px; }
+    .chapter-head { max-width: 800px; margin-bottom: 28px; }
+    .chapter-head p { color: var(--muted); font-size: 17px; }
+    .reading-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; background: var(--surface); }
+    .reading-item { min-height: 160px; padding: 17px; border-left: 1px solid var(--line); }
+    .reading-item:first-child { border-left: 0; }
+    .reading-item strong { display: block; margin-bottom: 7px; font-size: 14px; }
+    .reading-item span { color: var(--muted); font-size: 12px; }
+    .reading-item .reading-num { display: block; margin-bottom: 22px; color: var(--accent); font: 800 18px/1 monospace; }
+
+    .scenario { margin-top: 78px; padding-top: 6px; scroll-margin-top: 20px; }
+    .scenario[hidden] { display: none; }
+    .scenario-head { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 18px; align-items: start; margin-bottom: 24px; }
+    .scenario-index { display: grid; place-items: center; width: 62px; height: 62px; border: 1px solid var(--accent); border-radius: var(--radius); color: var(--accent); font: 800 22px/1 monospace; }
+    .scenario-head p { max-width: 780px; color: var(--muted); font-size: 16px; }
+    .coverage { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+    .tag { display: inline-flex; align-items: center; min-height: 25px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--muted); font: 700 10px/1.4 monospace; }
+    .tag.accent { border-color: color-mix(in srgb, var(--accent) 50%, var(--line)); background: var(--accent-soft); color: var(--accent-ink); }
+    .case { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, .56fr); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; background: var(--surface); }
+    .case-main { padding: 20px; }
+    .case-side { padding: 20px; border-left: 1px solid var(--line); background: var(--surface-2); }
+    .case-label { margin-bottom: 7px; color: var(--faint); font: 800 10px/1.3 monospace; }
+    .prompt { margin: 0; font-size: 17px; font-weight: 700; }
+    .case-side dl { margin: 0; }
+    .case-side dt { margin-top: 9px; color: var(--faint); font-size: 10px; font-weight: 800; }
+    .case-side dd { margin: 2px 0 0; font-family: monospace; font-size: 12px; overflow-wrap: anywhere; }
+
+    .flow { min-width: 0; max-width: 100%; margin: 20px 0; padding: 18px; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+    .flow-caption { display: flex; justify-content: space-between; gap: 10px; margin-bottom: 14px; color: var(--muted); font-size: 11px; }
+    .flow-row { display: flex; align-items: stretch; width: 100%; max-width: 100%; gap: 7px; overflow-x: auto; overscroll-behavior-inline: contain; padding-bottom: 4px; }
+    .flow-node { flex: 1 0 124px; min-width: 124px; padding: 11px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); }
+    .flow-node strong { display: block; margin-bottom: 3px; font-size: 12px; }
+    .flow-node span { display: block; color: var(--muted); font-size: 10.5px; line-height: 1.5; }
+    .flow-node.core { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); background: var(--accent-soft); }
+    .flow-node.wait { border-color: color-mix(in srgb, var(--warning) 55%, var(--line)); background: var(--warning-soft); }
+    .flow-node.fail { border-color: color-mix(in srgb, var(--danger) 55%, var(--line)); background: var(--danger-soft); }
+    .flow-arrow { align-self: center; flex: 0 0 auto; color: var(--faint); font-size: 17px; }
+
+    .two-col { display: grid; grid-template-columns: minmax(0, 1.14fr) minmax(270px, .86fr); gap: 18px; margin-top: 20px; }
+    .panel { min-width: 0; max-width: 100%; padding: 19px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+    .panel h3 { margin-top: 0; }
+    .panel.soft { background: var(--surface-2); }
+    .timeline { list-style: none; margin: 16px 0 0; padding: 0; counter-reset: timeline; }
+    .timeline li { position: relative; min-height: 52px; padding: 0 0 18px 48px; }
+    .timeline li::before { counter-increment: timeline; content: counter(timeline); position: absolute; left: 0; top: 0; display: grid; place-items: center; width: 30px; height: 30px; border: 1px solid var(--accent); border-radius: 6px; color: var(--accent); font: 800 11px/1 monospace; }
+    .timeline li::after { content: ""; position: absolute; left: 14px; top: 34px; bottom: 2px; width: 1px; background: var(--line); }
+    .timeline li:last-child::after { display: none; }
+    .timeline b { display: block; font-size: 13px; }
+    .timeline span { display: block; color: var(--muted); font-size: 12.5px; }
+    .relay { display: grid; gap: 8px; margin-top: 14px; }
+    .relay-item { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); }
+    .relay-item:first-child { border-top: 0; }
+    .relay-type { color: var(--accent); font: 800 11px/1.5 monospace; }
+    .relay-value { min-width: 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+    .relay-value code { white-space: normal; }
+    .callout { margin: 17px 0; padding: 14px 16px; border-left: 4px solid var(--accent); background: var(--accent-soft); }
+    .callout.warn { border-color: var(--warning); background: var(--warning-soft); }
+    .callout.danger { border-color: var(--danger); background: var(--danger-soft); }
+    .callout strong { display: block; margin-bottom: 3px; }
+    .callout p { margin: 0; color: var(--muted); }
+    details { margin-top: 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+    summary { padding: 13px 16px; cursor: pointer; font-weight: 800; }
+    details[open] summary { border-bottom: 1px solid var(--line); }
+    .detail-body { padding: 15px 17px 18px; }
+    .detail-body > :first-child { margin-top: 0; }
+    .detail-body > :last-child { margin-bottom: 0; }
+    .branch-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    .branch-box { padding: 15px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+    .branch-box h4 { color: var(--accent-ink); }
+    .branch-box.warn h4 { color: var(--warning); }
+    .branch-box.danger h4 { color: var(--danger); }
+
+    .data-table-wrap { overflow-x: auto; margin-top: 14px; border: 1px solid var(--line); border-radius: var(--radius); }
+    .data-table { width: 100%; min-width: 720px; background: var(--surface); border-collapse: collapse; }
+    .data-table th, .data-table td { padding: 11px 13px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+    .data-table th { background: var(--surface-2); color: var(--muted); font-size: 11px; }
+    .data-table td { font-size: 12px; }
+    .data-table tr:last-child td { border-bottom: 0; }
+    .code-map { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+    .code-link { display: block; padding: 11px 12px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); text-decoration: none; }
+    .code-link strong { display: block; color: var(--ink); font-size: 12px; }
+    .code-link span { display: block; margin-top: 3px; color: var(--muted); font-size: 10.5px; }
+
+    .operation-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+    .operation-group { padding: 18px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+    .operation-group h3 { margin-top: 0; }
+    .operation-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .operation { padding: 9px 10px; border-left: 3px solid var(--line-strong); background: var(--surface-2); }
+    .operation code { display: block; width: fit-content; margin-bottom: 4px; }
+    .operation span { color: var(--muted); font-size: 11px; }
+    .coverage-table td:first-child { width: 88px; font-weight: 800; white-space: nowrap; }
+    .coverage-table td:nth-child(2) { width: 240px; }
+    .footer { margin-top: 82px; padding: 28px 0 0; border-top: 1px solid var(--line); color: var(--muted); }
+    .back-top { position: fixed; right: 20px; bottom: 20px; z-index: 10; width: 44px; height: 44px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); box-shadow: var(--shadow); cursor: pointer; opacity: 0; pointer-events: none; transition: opacity .2s ease, transform .2s ease; }
+    .back-top.visible { opacity: 1; pointer-events: auto; }
+    .back-top:hover { transform: translateY(-2px); }
+    .empty-search { display: none; margin-top: 30px; padding: 20px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--muted); }
+    .empty-search.visible { display: block; }
+
+    @media (max-width: 1100px) {
+      :root { --sidebar: 252px; }
+      main { padding-inline: 34px; }
+      .hero { grid-template-columns: 1fr; min-height: auto; padding-top: 20px; }
+      .hero-map { max-width: 720px; }
+      .reading-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .reading-item:nth-child(4) { border-left: 0; border-top: 1px solid var(--line); }
+      .reading-item:nth-child(5) { border-top: 1px solid var(--line); }
+    }
+    @media (max-width: 820px) {
+      .layout { display: block; }
+      .sidebar { position: static; width: auto; height: auto; padding: 14px 18px; border-right: 0; border-bottom: 1px solid var(--line); }
+      .brand { margin: 0; }
+      .search-wrap, .sidebar nav, .side-actions { display: none; }
+      main { padding: 32px 19px 70px; }
+      .hero { gap: 30px; }
+      .two-col, .operation-groups { grid-template-columns: 1fr; }
+      .case { grid-template-columns: 1fr; }
+      .case-side { border-left: 0; border-top: 1px solid var(--line); }
+      .reading-grid { grid-template-columns: 1fr; }
+      .reading-item, .reading-item:nth-child(4), .reading-item:nth-child(5) { min-height: auto; border-left: 0; border-top: 1px solid var(--line); }
+      .reading-item:first-child { border-top: 0; }
+    }
+    @media (max-width: 560px) {
+      body { font-size: 15px; }
+      h1 { font-size: 38px; }
+      .hero-facts { grid-template-columns: 1fr; }
+      .scenario-head { grid-template-columns: 48px minmax(0, 1fr); gap: 12px; }
+      .scenario-index { width: 44px; height: 44px; font-size: 16px; }
+      .flow-row { flex-direction: column; overflow: visible; }
+      .flow-node { flex: none; width: 100%; min-width: 0; }
+      .flow-arrow { align-self: center; transform: rotate(90deg); }
+      .branch-grid, .code-map, .operation-list { grid-template-columns: 1fr; }
+      .relay-item { grid-template-columns: 1fr; gap: 2px; }
+      .back-top { right: 12px; bottom: 12px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; }
+      .progress { display: none; }
+    }
+    @media print {
+      :root { --bg: #fff; --surface: #fff; --surface-2: #f3f5f4; --ink: #111; --muted: #444; --line: #bbb; }
+      .sidebar, .progress, .back-top, .hero-actions { display: none !important; }
+      .layout { display: block; max-width: none; }
+      main { padding: 0; }
+      .hero { min-height: auto; page-break-after: always; }
+      .scenario { break-before: page; }
+      details { break-inside: avoid; }
+      details > .detail-body { display: block !important; }
+      summary { display: none; }
+      a { color: inherit; text-decoration: none; }
+      .flow, .panel, .case, .hero-map { box-shadow: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="progress" id="progress" aria-hidden="true"></div>
+  <div class="layout">
+    <aside class="sidebar" aria-label="完整调用链目录">
+      <div class="brand">
+        <div class="brand-mark">SC</div>
+        <div><strong>SJTUClaw</strong><span>完整调用链讲解</span></div>
+      </div>
+      <div class="search-wrap">
+        <label for="search">搜索场景、模块或字段</label>
+        <input id="search" type="search" placeholder="例如 approval_id">
+        <div class="search-status" id="searchStatus" aria-live="polite"></div>
+      </div>
+      <nav>
+        <div class="nav-group">先建立全局地图</div>
+        <ul class="toc">
+          <li><a href="#overview"><span class="nav-num">A</span><span>如何阅读一次调用</span></a></li>
+          <li><a href="#terms"><span class="nav-num">T</span><span>常见术语翻译</span></a></li>
+          <li><a href="#shared"><span class="nav-num">B</span><span>所有调用共享的骨架</span></a></li>
+        </ul>
+        <div class="nav-group">十条完整调用路径</div>
+        <ul class="toc">
+          <li><a href="#call-1"><span class="nav-num">01</span><span>最简单的一轮</span></a></li>
+          <li><a href="#call-2"><span class="nav-num">02</span><span>历史与多 Session</span></a></li>
+          <li><a href="#call-3"><span class="nav-num">03</span><span>固定规则与长期记忆</span></a></li>
+          <li><a href="#call-4"><span class="nav-num">04</span><span>压缩过长聊天记录</span></a></li>
+          <li><a href="#call-5"><span class="nav-num">05</span><span>只读工具调用</span></a></li>
+          <li><a href="#call-6"><span class="nav-num">06</span><span>写 Tool 与 Approval</span></a></li>
+          <li><a href="#call-7"><span class="nav-num">07</span><span>Shell 状态复用</span></a></li>
+          <li><a href="#call-8"><span class="nav-num">08</span><span>附件到下载</span></a></li>
+          <li><a href="#call-9"><span class="nav-num">09</span><span>Scheduler 触发</span></a></li>
+          <li><a href="#call-10"><span class="nav-num">10</span><span>Skill 综合调用</span></a></li>
+        </ul>
+        <div class="nav-group">查漏补缺</div>
+        <ul class="toc">
+          <li><a href="#operations"><span class="nav-num">C</span><span>不进入 LLM 的管理调用</span></a></li>
+          <li><a href="#coverage"><span class="nav-num">D</span><span>PDF Step 0-9 覆盖表</span></a></li>
+          <li><a href="#files"><span class="nav-num">E</span><span>代码阅读地图</span></a></li>
+        </ul>
+      </nav>
+      <div class="side-actions">
+        <button class="small-btn" id="themeToggle" type="button">切换主题</button>
+        <button class="small-btn" id="detailsToggle" type="button">展开细节</button>
+      </div>
+    </aside>
+
+    <main>
+      <article class="document">
+        <header class="hero">
+          <div>
+            <div class="kicker">END-TO-END CALL GUIDE</div>
+            <h1>一次调用<br>到底怎么走</h1>
+            <p class="lead">不按 Step 拆碎功能。每个案例从真实输入出发，跟着同一组数据经过网页或 CLI、程序总管、模型和工具，直到结果返回用户并保存到本地。</p>
+            <div class="hero-actions">
+              <a class="button primary" href="#call-1">从最小调用开始</a>
+              <a class="button" href="#coverage">查看需求覆盖</a>
+            </div>
+            <div class="hero-facts" aria-label="文档范围">
+              <div class="hero-fact"><strong>10</strong><span>条完整调用路径</span></div>
+              <div class="hero-fact"><strong>12</strong><span>个已注册 Tool</span></div>
+              <div class="hero-fact"><strong>0-9</strong><span>PDF Step 全覆盖</span></div>
+            </div>
+          </div>
+          <div class="hero-map" aria-label="SJTUClaw 分层架构图">
+            <h2>不同入口，最后都交给同一个程序总管</h2>
+            <div class="map-lane"><div class="lane-name">入口</div><div class="lane-body"><span class="map-node">CLI</span><span class="map-node">Gateway</span><span class="map-node">Scheduler</span></div></div>
+            <div class="map-lane"><div class="lane-name">协调</div><div class="lane-body"><span class="map-node core">ClawRuntime</span><span class="map-node">ApprovalFlow</span></div></div>
+            <div class="map-lane"><div class="lane-name">推理</div><div class="lane-body"><span class="map-node core">ContextBuilder</span><span class="map-node core">AgentLoop</span><span class="map-node">LLMClient</span></div></div>
+            <div class="map-lane"><div class="lane-name">能力</div><div class="lane-body"><span class="map-node">ToolRegistry</span><span class="map-node">SkillLoader</span><span class="map-node">ShellPool</span></div></div>
+            <div class="map-lane"><div class="lane-name">状态</div><div class="lane-body"><span class="map-node">SessionStore</span><span class="map-node">MemoryLoader</span><span class="map-node">SchedulerStore</span></div></div>
+          </div>
+        </header>
+
+        <section class="chapter" id="overview">
+          <div class="chapter-head">
+            <h2>每个例子都从粗到细看五遍</h2>
+            <p>第一遍只看用户效果。第五遍才落到类和函数。这样先建立系统直觉，再进入对象和代码细节。</p>
+          </div>
+          <div class="reading-grid">
+            <div class="reading-item"><span class="reading-num">1</span><strong>用户视角</strong><span>输入了什么，最后看到了什么，中途是否等待审批。</span></div>
+            <div class="reading-item"><span class="reading-num">2</span><strong>模块总链</strong><span>用户入口、程序总管、模型、工具和本地文件怎样配合。</span></div>
+            <div class="reading-item"><span class="reading-num">3</span><strong>时间顺序</strong><span>谁先调用谁，什么时候写入本地文件，什么时候再次调用模型。</span></div>
+            <div class="reading-item"><span class="reading-num">4</span><strong>数据怎么传</strong><span>同一个 session_id、turn_id 和其他 ID 怎样一步步传下去。</span></div>
+            <div class="reading-item"><span class="reading-num">5</span><strong>代码落点</strong><span>对应到真实文件、类、函数，以及失败分支。</span></div>
+          </div>
+        </section>
+
+        <section class="chapter" id="terms">
+          <div class="chapter-head">
+            <h2>先把常见术语翻译成人话</h2>
+            <p>代码中的类名必须保留，但正文会优先使用右边的普通说法。看到英文名时，可以先按下面的意思理解。</p>
+          </div>
+          <div class="data-table-wrap">
+            <table class="data-table">
+              <thead><tr><th>代码或术语</th><th>这里实际是什么意思</th></tr></thead>
+              <tbody>
+                <tr><td><code>Runtime</code></td><td>程序总管。收到用户请求后，决定先读哪个会话、要不要压缩、是否调用工具，以及结果保存在哪里。</td></tr>
+                <tr><td><code>Session</code></td><td>一段独立对话及其相关数据。可以简单理解为一个聊天记录文件。</td></tr>
+                <tr><td><code>Context</code></td><td>这一次请求真正发给模型看的全部内容，包括规则、摘要和当前会话历史。</td></tr>
+                <tr><td><code>AgentLoop</code></td><td>模型和工具之间的循环：问模型，执行模型请求的工具，把结果告诉模型，再问一次，直到得到最终回答。</td></tr>
+                <tr><td><code>Store</code></td><td>负责读取和保存某类本地数据的模块。例如 SessionStore 管理 Session JSON。</td></tr>
+                <tr><td><code>Registry</code></td><td>一份可查找的列表。例如 ToolRegistry 保存所有可用工具，并根据名称找到其中一个。</td></tr>
+                <tr><td><code>Turn / 回合</code></td><td>从用户发出一次请求，到程序给出最终回答或暂停等待审批的整个过程。</td></tr>
+                <tr><td><code>Compaction</code></td><td>把较早的长聊天整理成一段摘要，同时保留最近几条原文。</td></tr>
+                <tr><td><code>Schema</code></td><td>工具参数的格式规则。例如 read_file 必须有 path，offset 必须是整数。</td></tr>
+                <tr><td><code>实例</code></td><td>程序运行时创建出来的一个具体数据对象。例如读取 JSON 后得到的某个 Session 对象。</td></tr>
+                <tr><td><code>持久化</code></td><td>写进本地文件。程序关闭再打开后，这些数据仍然存在。</td></tr>
+                <tr><td><code>进程内</code></td><td>只放在当前运行程序的内存里。程序一旦关闭或重启，这些数据就消失。</td></tr>
+                <tr><td><code>Tool Call</code></td><td>模型提出的工具使用请求，例如“请读取 README.md”。它只表达意图，还没有真的执行。</td></tr>
+                <tr><td><code>ToolResult</code></td><td>程序真实执行工具后得到的结果，例如读取到的文件内容或失败原因。</td></tr>
+                <tr><td><code>Approval</code></td><td>执行写文件、Shell 等有风险操作前，向用户询问是否允许。</td></tr>
+                <tr><td><code>消息成对完整</code></td><td>每个 Tool Call 都已经有对应的 ToolResult。不能只保存“模型想调用工具”，却没有保存结果。</td></tr>
+                <tr><td><code>payload</code></td><td>网页发送给后端，或后端返回给网页的一组 JSON 数据。</td></tr>
+                <tr><td><code>handler</code></td><td>工具真正干活的函数。比如 read_file 的 handler 会实际读取文件。</td></tr>
+                <tr><td><code>metadata</code></td><td>文件本身以外的基本信息，例如文件名、大小、类型和上传时间。</td></tr>
+                <tr><td><code>cwd</code></td><td>Shell 当前所在的目录。下一条命令默认会在这个目录中运行。</td></tr>
+                <tr><td><code>LLM</code></td><td>大语言模型，也就是负责理解问题、决定是否使用工具并组织回答的模型。</td></tr>
+                <tr><td><code>CLI</code></td><td>命令行界面。用户在终端里输入文字和命令，程序在同一个窗口显示结果。</td></tr>
+                <tr><td><code>Gateway</code></td><td>网页和核心程序之间的接待层。它接收网页请求，再把请求交给 Runtime。</td></tr>
+                <tr><td><code>Workspace</code></td><td>当前会话允许操作的工作目录。文件工具只能在这个目录及其子目录中读写。</td></tr>
+                <tr><td><code>Prompt</code></td><td>发给模型的文字说明，可以包含用户问题、程序规则和某个 Skill 的工作方法。</td></tr>
+                <tr><td><code>JSON</code></td><td>一种用大括号、字段名和值保存数据的文本格式。本项目用它保存会话和传递网页请求。</td></tr>
+                <tr><td><code>stdout / stderr</code></td><td>Shell 命令的正常输出和报错输出。程序会把两部分分开交给模型。</td></tr>
+                <tr><td><code>exit code / returncode</code></td><td>命令结束时返回的数字。通常 0 表示成功，其他数字表示程序遇到了问题。</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="chapter" id="shared">
+          <div class="chapter-head">
+            <h2>所有聊天调用共享的骨架</h2>
+            <p>CLI、网页和定时任务只是三个不同入口。它们最后都把用户文字和会话编号 <code>session_id</code> 交给程序总管 <code>ClawRuntime.send_message_result()</code>。</p>
+          </div>
+          <div class="flow">
+            <div class="flow-caption"><span>基础骨架</span><span>三种停止条件：最终文本、等待 Approval、异常</span></div>
+            <div class="flow-row">
+              <div class="flow-node"><strong>用户入口</strong><span>文字 + 会话编号</span></div><div class="flow-arrow">→</div>
+              <div class="flow-node core"><strong>ClawRuntime</strong><span>程序总管：读取会话并安排流程</span></div><div class="flow-arrow">→</div>
+              <div class="flow-node core"><strong>AgentLoop</strong><span>反复询问模型并执行工具</span></div><div class="flow-arrow">→</div>
+              <div class="flow-node"><strong>SessionStore</strong><span>把完整消息写进本地 JSON</span></div><div class="flow-arrow">→</div>
+              <div class="flow-node core"><strong>TurnResult</strong><span>返回文字、待审批 ID 和压缩提示</span></div>
+            </div>
+          </div>
+          <div class="two-col">
+            <div class="panel">
+              <h3>所有入口收到同一种返回结果</h3>
+              <pre><code>TurnResult(
+  reply: str,
+  pending_approvals: tuple[str, ...],
+  compaction_summary: str,
+  task_id: str
+)</code></pre>
+              <p>如果 <code>pending_approvals</code> 里有审批 ID，<code>waiting_approval</code> 就为真。CLI 和网页因此能直接知道现在是否正在等待用户决定。</p>
+            </div>
+            <div class="panel soft">
+              <h3>为什么工具请求和工具结果必须成对保存</h3>
+              <p>模型请求工具后，必须保存与它对应的真实结果：</p>
+              <pre><code>assistant.tool_calls[id=call_x]
+tool.tool_call_id=call_x</code></pre>
+              <p>如果用户还没有决定是否批准，程序只能先把这组半成品消息放在内存里。不能只把 Tool Call 写进 Session，却缺少对应的 ToolResult。</p>
+            </div>
+          </div>
+        </section>
+
+        <div class="empty-search" id="emptySearch">没有找到匹配的完整调用场景。可以尝试搜索模块名、字段名或 Tool 名称。</div>
+
+        <section class="scenario" id="call-1" data-search="最简单 一轮 LLM 配置 API KEY CLI Gateway send_message_result TurnResult 错误">
+          <div class="scenario-head">
+            <div class="scenario-index">01</div>
+            <div><h2>最简单的一轮对话</h2><p>没有 Tool，没有 Approval，也没有压缩。这个案例建立最短主链路，并说明为什么即使模型失败，用户输入仍可追踪。</p><div class="coverage"><span class="tag accent">最短路径</span><span class="tag">Step 0</span><span class="tag">Step 1</span><span class="tag">Step 2</span></div></div>
+          </div>
+          <div class="case">
+            <div class="case-main"><div class="case-label">用户输入</div><p class="prompt">请用一句话介绍你自己。</p><div class="case-label" style="margin-top:16px">预期结果</div><p>模型给出一句普通文本回答，输入和回答都进入同一个 Session JSON。</p></div>
+            <div class="case-side"><dl><dt>入口参数</dt><dd>message + session_demo_01</dd><dt>本轮 ID</dt><dd>turn_a13f09c82b7d</dd><dt>停止原因</dt><dd>LLMResponse.tool_calls == ()</dd></dl></div>
+          </div>
+          <div class="flow">
+            <div class="flow-caption"><span>完整调用链</span><span>一次 LLM 请求</span></div>
+            <div class="flow-row"><div class="flow-node"><strong>CLI / POST chat</strong><span>文本与 session_id</span></div><div class="flow-arrow">→</div><div class="flow-node core"><strong>ClawRuntime</strong><span>send_message_result</span></div><div class="flow-arrow">→</div><div class="flow-node"><strong>SessionStore</strong><span>get + append user</span></div><div class="flow-arrow">→</div><div class="flow-node core"><strong>ContextBuilder</strong><span>构造 messages</span></div><div class="flow-arrow">→</div><div class="flow-node core"><strong>AgentLoop</strong><span>complete_with_tools</span></div><div class="flow-arrow">→</div><div class="flow-node"><strong>SessionStore</strong><span>append assistant</span></div><div class="flow-arrow">→</div><div class="flow-node core"><strong>TurnResult</strong><span>reply</span></div></div>
+          </div>
+          <div class="two-col">
+            <div class="panel"><h3>按时间顺序</h3><ol class="timeline"><li><b>入口告诉程序要使用哪个会话</b><span>CLI 当前选择或网页请求给出 <code>session_demo_01</code>。服务端不会替用户猜测当前会话。</span></li><li><b>从本地 JSON 读取当前保存的会话数据</b><span><code>SessionStore.get()</code> 读取 JSON，并把里面的内容变成程序可以使用的 <code>Session</code> 对象。</span></li><li><b>检查是否在等审批，以及历史是否太长</b><span>本例没有待审批，历史也没有达到压缩条件。</span></li><li><b>先保存用户输入</b><span>调用模型之前先执行 <code>append_messages()</code>，因此即使网络失败，用户刚才的问题仍然保留在本地。</span></li><li><b>准备这次要发给模型的全部内容</b><span><code>ContextBuilder</code> 把系统规则、回答风格、资源目录、Workspace 和当前会话历史放在一起。</span></li><li><b>让 AgentLoop 调用模型</b><span>即使本轮不需要工具，也通过 <code>complete_with_tools()</code> 告诉模型有哪些工具可用。</span></li><li><b>保存模型最后的回答</b><span>模型没有请求工具，所以 assistant 文本可以直接追加到 Session。</span></li><li><b>把结果返回给用户入口</b><span>CLI 打印 reply；Gateway 把 reply 和最新 Session 转成网页能接收的 JSON。</span></li></ol></div>
+            <div class="panel soft"><h3>数据怎么一步步传递</h3><div class="relay"><div class="relay-item"><div class="relay-type">ChatRequest</div><div class="relay-value">网页送来的临时请求对象：<code>{message, session_id}</code></div></div><div class="relay-item"><div class="relay-type">Session</div><div class="relay-value">从本地 JSON 读出来的会话对象：<code>session_id="session_demo_01"</code><br>messages 最初为空</div></div><div class="relay-item"><div class="relay-type">Message</div><div class="relay-value">真正写入聊天记录的用户消息：<code>{role:"user", content:"请用一句话..."}</code></div></div><div class="relay-item"><div class="relay-type">LLMResponse</div><div class="relay-value">模型返回的内容：<code>content="我是...", tool_calls=()</code></div></div><div class="relay-item"><div class="relay-type">TurnResult</div><div class="relay-value">最终交还给 CLI 或网页的结果：<code>reply="我是..."</code><br><code>pending_approvals=()</code></div></div></div></div>
+          </div>
+          <details><summary>代码落点与最小伪代码</summary><div class="detail-body"><div class="code-map"><a class="code-link" href="../sjtuclaw/config.py"><strong>config.py</strong><span>load_settings 读取环境与 .env</span></a><a class="code-link" href="../sjtuclaw/llm/client.py"><strong>llm/client.py</strong><span>LLMClient 与协议错误</span></a><a class="code-link" href="../sjtuclaw/runtime/runtime.py"><strong>runtime/runtime.py</strong><span>send_message_result</span></a><a class="code-link" href="../sjtuclaw/runtime/agent_loop.py"><strong>runtime/agent_loop.py</strong><span>run 与 _complete</span></a></div><pre><code>session = sessions.get(session_id)
+session = sessions.append_messages(session_id, [user_message])
+messages = context_builder.build(session.messages, ...)
+result = agent_loop.run(messages, session_id, turn_id=...)
+return TurnResult(reply=result.reply)</code></pre></div></details>
+          <details><summary>失败分支为什么仍然可解释</summary><div class="detail-body"><div class="branch-grid"><div class="branch-box danger"><h4>启动时缺少 API Key</h4><p><code>load_settings()</code> 抛出 <code>ConfigError</code>，程序不会创建一个不可用的 LLMClient。</p></div><div class="branch-box danger"><h4>网络或 HTTP 失败</h4><p>SDK 异常统一包装为 <code>LLMError</code>。user message 已保存，assistant 不会被伪造。</p></div><div class="branch-box danger"><h4>响应没有 assistant</h4><p><code>_request_message()</code> 检查 choices 和 message，协议不完整时明确报错。</p></div><div class="branch-box danger"><h4>Tool 参数不是 JSON Object</h4><p><code>_parse_tool_call()</code> 拒绝非法 JSON 或数组参数，不进入工具执行层。</p></div></div></div></details>
+        </section>
+
+        <section class="scenario" id="call-2" data-search="多轮 历史 Session 隔离 持久化 new list switch rename delete show ContextBuilder">
+          <div class="scenario-head"><div class="scenario-index">02</div><div><h2>带历史的调用与多 Session 隔离</h2><p>这是一次新的模型请求，但它能回答早先内容，因为程序主动把目标 Session 的历史重新发送给模型。</p><div class="coverage"><span class="tag accent">历史重放</span><span class="tag">Step 1</span><span class="tag">Step 2</span></div></div></div>
+          <div class="case"><div class="case-main"><div class="case-label">既有历史</div><p>user: 我叫小明，正在学习数据库。<br>assistant: 好的，小明。</p><div class="case-label" style="margin-top:16px">本轮输入</div><p class="prompt">我叫什么，正在学习什么？</p></div><div class="case-side"><dl><dt>目标会话</dt><dd>session_database</dd><dt>另一个会话</dt><dd>session_report</dd><dt>隔离依据</dt><dd>每次请求都明确给出 session_id</dd></dl></div></div>
+          <div class="flow"><div class="flow-caption"><span>本轮完整链路</span><span>读取目标 Session，不合并其他会话</span></div><div class="flow-row"><div class="flow-node"><strong>当前入口</strong><span>session_database</span></div><div class="flow-arrow">→</div><div class="flow-node"><strong>SessionStore.get</strong><span>读取 database.json</span></div><div class="flow-arrow">→</div><div class="flow-node core"><strong>ContextBuilder</strong><span>历史 + 本轮 user</span></div><div class="flow-arrow">→</div><div class="flow-node core"><strong>LLMClient</strong><span>全量本轮 messages</span></div><div class="flow-arrow">→</div><div class="flow-node"><strong>SessionStore</strong><span>只更新 database</span></div></div></div>
+          <div class="two-col"><div class="panel"><h3>这一次模型真正看到的内容</h3><pre><code>[
+  {"role":"system", "content":"...stable context..."},
+  {"role":"system", "content":"&lt;soul&gt;...&lt;/soul&gt;"},
+  {"role":"user", "content":"我叫小明，正在学习数据库。"},
+  {"role":"assistant", "content":"好的，小明。"},
+  {"role":"user", "content":"我叫什么，正在学习什么？"}
+]</code></pre><p>LLM 本身不会自动记住上一轮。这里所谓的“记住”，只是 <code>ContextBuilder</code> 把之前的聊天记录再次放进请求。</p></div><div class="panel soft"><h3>两个会话的数据为什么不会混在一起</h3><div class="relay"><div class="relay-item"><div class="relay-type">database</div><div class="relay-value">它有自己独立的标题、Workspace、消息、摘要、旧消息和 Skill 使用记录。</div></div><div class="relay-item"><div class="relay-type">report</div><div class="relay-value">这是另一个 JSON 文件。本轮完全不会读取它的 messages。</div></div><div class="relay-item"><div class="relay-type">current</div><div class="relay-value">“现在正在看的会话”只由当前 CLI 或浏览器标签页记住，服务端没有一个会影响所有人的全局选择。</div></div></div></div></div>
+          <details><summary>Session 管理操作如何走完整调用</summary><div class="detail-body"><div class="data-table-wrap"><table class="data-table"><thead><tr><th>用户动作</th><th>入口处理</th><th>Runtime / Store</th><th>是否发给 LLM</th></tr></thead><tbody><tr><td><code>/session new 数据库</code></td><td>CLI 解析内部命令</td><td><code>SessionStore.create()</code> 生成 id 并保存</td><td>否</td></tr><tr><td><code>/session list</code></td><td>CLI 请求摘要</td><td><code>SessionStore.list()</code> 按 updatedAt 倒序</td><td>否</td></tr><tr><td><code>/session switch id</code></td><td>CLI 只修改本进程选择</td><td>Store 不写 current 指针</td><td>否</td></tr><tr><td><code>rename</code></td><td>CLI 或 Gateway 校验参数</td><td>重新读取、修改 title、保存</td><td>否</td></tr><tr><td><code>delete</code></td><td>Runtime 接管清理</td><td>删除 JSON，清 Approval，关闭该 Session Shell</td><td>否</td></tr><tr><td>程序重启</td><td>重新列出文件</td><td><code>Session.from_dict()</code> 校验并恢复</td><td>否</td></tr></tbody></table></div><div class="callout warn"><strong>为什么最后一个 Session 不能删除</strong><p>Store 始终保留至少一个可用会话，避免 CLI 和 Gateway 启动后面对无目标状态。</p></div></div></details>
+        </section>
+
+        <section class="scenario" id="call-3" data-search="System Prompt Soul Memory read_memory context builder catalog add set show delete stable context">
+          <div class="scenario-head"><div class="scenario-index">03</div><div><h2>固定规则与长期记忆怎样进入模型请求</h2><p><code>ContextBuilder</code> 不会把所有资料随意堆在一起。它按固定顺序放入系统规则、回答风格、资源目录、摘要和当前聊天记录。</p><div class="coverage"><span class="tag accent">准备模型输入</span><span class="tag">Step 3</span><span class="tag">Step 5</span></div></div></div>
+          <div class="case"><div class="case-main"><div class="case-label">已保存 Memory</div><p><code>answer_style</code>: 用户偏好中文、先给结论、回答简洁。</p><div class="case-label" style="margin-top:16px">本轮输入</div><p class="prompt">按照我以前保存的偏好，给我一份数据库复习计划。</p></div><div class="case-side"><dl><dt>目录中可见</dt><dd>记忆名称 + 一句话简介</dd><dt>正文如何进入</dt><dd>read_memory(key)</dd><dt>跨 Session</dt><dd>程序运行期间，各会话共用同一个 MemoryLoader</dd></dl></div></div>
+          <div class="flow"><div class="flow-caption"><span>先给模型一份记忆目录，需要时再读取正文</span><span>可能包含两次 LLM 请求</span></div><div class="flow-row"><div class="flow-node core"><strong>ContextBuilder</strong><span>加入 Memory 名称和短摘要</span></div><div class="flow-arrow">→</div><div class="flow-node core"><strong>LLM 第一次</strong><span>请求 read_memory</span></div><div class="flow-arrow">→</div><div class="flow-node"><strong>MemoryLoader</strong><span>根据准确 key 读取完整正文</span></div><div class="flow-arrow">→</div><div class="flow-node"><strong>ToolResult</strong><span>返回 key 和正文</span></div><div class="flow-arrow">→</div><div class="flow-node core"><strong>LLM 第二次</strong><span>按用户偏好生成计划</span></div></div></div>
+          <div class="two-col"><div class="panel"><h3>这些内容按什么顺序发给模型</h3><ol class="timeline"><li><b>主 System Prompt</b><span>程序规则、工具使用方法、Skill 和 Memory 目录、附件说明与 Workspace。</span></li><li><b>Soul</b><span>规定助手稳定的身份、语气和回答方式。</span></li><li><b>Session Summary</b><span>如果旧对话已经压缩，就先放入旧对话摘要。</span></li><li><b>当前 Session 的聊天记录</b><span>最后放入最近的 user、assistant 和 tool 消息。</span></li></ol></div><div class="panel soft"><h3>数据怎么一步步传递</h3><div class="relay"><div class="relay-item"><div class="relay-type">Memory</div><div class="relay-value"><code>key="answer_style"</code><br>短摘要和完整正文分开保存</div></div><div class="relay-item"><div class="relay-type">Memory 目录</div><div class="relay-value">本轮先只给模型 key 和短摘要，避免把所有长期记忆全文都塞进请求。</div></div><div class="relay-item"><div class="relay-type">LLMToolCall</div><div class="relay-value">模型认为相关后，请求 <code>read_memory({key:"answer_style"})</code>。</div></div><div class="relay-item"><div class="relay-type">ToolResult</div><div class="relay-value">程序读取后返回：<code>{ok:true,key,content}</code></div></div></div></div></div>
+          <details><summary>Memory 的写入、更新、查看和删除</summary><div class="detail-body"><p>Memory 管理命令不作为普通聊天发送。写入时还有一个内部 LLM 摘要调用：</p><pre><code>/memory add &lt;content&gt;
+  → CLI 生成 key
+  → ClawRuntime.save_memory(key, content)
+  → LLMClient.complete() 生成一句目录简介
+  → MemoryLoader.save(key, content, summary)
+  → Trace(memory_write)，也就是留下这次写入的运行记录
+
+/memory set &lt;key&gt; &lt;content&gt;  → 重新摘要并覆盖
+/memory list                  → 只列 key 与 summary
+/memory show &lt;key&gt;            → 读取完整正文
+/memory delete &lt;key&gt;          → 删除对应 Markdown</code></pre><div class="callout"><strong>边界结论</strong><p>Memory 不属于任何单个 Session。它只在构造上下文时和目标 Session 组合，因此可以跨 Session 使用，但不会被普通会话消息覆盖。</p></div></div></details>
+        </section>
+
+        <section class="scenario" id="call-4" data-search="Compaction 压缩 summary archivedMessages recent 自动 手动 compact 失败保护 threshold">
+          <div class="scenario-head"><div class="scenario-index">04</div><div><h2>聊天记录太长时，先压缩旧内容</h2><p>Compaction 就是“把较早的聊天整理成摘要”。它发生在保存本轮新问题之前，成功后模型使用旧内容摘要和最近几条原文回答。</p><div class="coverage"><span class="tag accent">先生成摘要，再回答问题</span><span class="tag">Step 4</span></div></div></div>
+          <div class="case"><div class="case-main"><div class="case-label">调用前状态</div><p>活动消息 26 条，超过默认 <code>max_active_messages=24</code>。</p><div class="case-label" style="margin-top:16px">本轮输入</div><p class="prompt">根据我们前面的讨论，整理最终方案。</p></div><div class="case-side"><dl><dt>保留最近消息</dt><dd>8</dd><dt>字符阈值</dt><dd>16000</dd><dt>摘要上限</dt><dd>5000</dd></dl></div></div>
+          <div class="flow"><div class="flow-caption"><span>压缩成功时的完整路径</span><span>第一次请求生成摘要，第二次请求回答用户</span></div><div class="flow-row"><div class="flow-node"><strong>当前有 26 条消息</strong><span>已经超过 24 条的默认上限</span></div><div class="flow-arrow">→</div><div class="flow-node"><strong>分成两组</strong><span>较早 18 条 + 最近 8 条</span></div><div class="flow-arrow">→</div><div class="flow-node core"><strong>LLM 生成摘要</strong><span>概括较早 18 条</span></div><div class="flow-arrow">→</div><div class="flow-node"><strong>更新 Session</strong><span>保存摘要、旧原文和最近消息</span></div><div class="flow-arrow">→</div><div class="flow-node"><strong>保存本轮新问题</strong><span>原用户任务不会丢</span></div><div class="flow-arrow">→</div><div class="flow-node core"><strong>LLM 回答问题</strong><span>看到摘要 + 最近消息 + 新问题</span></div></div></div>
+          <div class="two-col"><div class="panel"><h3>程序按照什么顺序处理</h3><ol class="timeline"><li><b>检查消息数量和大致长度</b><span>任一超过设置的上限，就准备压缩。</span></li><li><b>把旧消息和最近消息分开</b><span>如果分界线落在工具结果前面，就向前移动，保证 Tool Call 和 ToolResult 不会被拆散。</span></li><li><b>把完整旧消息交给摘要模型</b><span>中间内容不会被偷偷裁掉，工具调用 ID 和工具结果也会一起参与摘要。</span></li><li><b>检查摘要是否可用</b><span>空内容、超过长度上限或调用出错，都算压缩失败。</span></li><li><b>只有成功后才修改 Session</b><span><code>summary</code> 保存新摘要，<code>archivedMessages</code> 保存旧消息原文，<code>messages</code> 保留最近消息。</span></li><li><b>继续处理用户原来的问题</b><span>此时才保存本轮 user message，并进入正常的模型调用流程。</span></li></ol></div><div class="panel soft"><h3>压缩前后数据怎样变化</h3><pre><code>// before
+Session {
+  messages: [m1 ... m26],
+  summary: "old summary",
+  archived_messages: [...]
+}
+
+// after success
+Session {
+  messages: [m19 ... m26],
+  summary: "updated summary",
+  archived_messages: [..., m1 ... m18]
+}</code></pre></div></div>
+          <details><summary>压缩失败、手动压缩和工具消息分界</summary><div class="detail-body"><div class="branch-grid"><div class="branch-box danger"><h4>生成摘要时出错</h4><p>Runtime 记录 <code>compaction_failed</code>，但不会修改原 Session，然后继续保存本轮用户问题。</p></div><div class="branch-box danger"><h4>摘要为空或太长</h4><p>同样不移动任何旧消息，因此不会只改了一半或丢失历史。</p></div><div class="branch-box"><h4>手动执行 /compact</h4><p><code>compact_session()</code> 使用 <code>force=True</code>，表示这一次忽略自动触发上限，直接尝试压缩。</p></div><div class="branch-box warn"><h4>分界线遇到 role=tool</h4><p><code>split_for_compaction()</code> 会向前找到对应的 assistant Tool Call，保证工具请求和工具结果一起保留或一起移到旧消息区。</p></div></div></div></details>
+        </section>
+
+        <section class="scenario" id="call-5" data-search="Tool read only current_time list_files read_file ToolRegistry LLMToolCall ToolExecution ToolResult tool_call_id">
+          <div class="scenario-head"><div class="scenario-index">05</div><div><h2>一次完整的只读工具调用</h2><p>这个例子不从 Tool Call 中途开始，而是从用户在网页或 CLI 输入问题开始，一直跟到最终回答显示出来并写入 Session。中间会询问模型两次，但它们仍属于同一个用户回合。</p><div class="coverage"><span class="tag accent">从输入到最终回答</span><span class="tag">两次询问模型</span><span class="tag">Step 5</span></div></div></div>
+          <div class="case"><div class="case-main"><div class="case-label">用户输入</div><p class="prompt">读取 README.md，告诉我项目应该怎么启动。</p><div class="case-label" style="margin-top:16px">最后显示给用户</div><p>项目先安装依赖，再运行 <code>python main.py</code> 启动。这个结论来自工具实际读到的 README.md，不是模型凭空猜测。</p></div><div class="case-side"><dl><dt>会话编号</dt><dd>session_tool_demo</dd><dt>本轮编号</dt><dd>turn_read_01</dd><dt>工具请求编号</dt><dd>call_read_01</dd><dt>需要审批</dt><dd>否，只读取文件</dd></dl></div></div>
+          <div class="flow"><div class="flow-caption"><span>从用户输入到最终回答的完整链路</span><span>同一个 session_id 和 turn_id 一直向后传</span></div><div class="flow-row"><div class="flow-node"><strong>网页 / CLI</strong><span>问题 + session_id</span></div><div class="flow-arrow">→</div><div class="flow-node core"><strong>ClawRuntime</strong><span>读取会话并保存用户消息</span></div><div class="flow-arrow">→</div><div class="flow-node"><strong>ContextBuilder</strong><span>规则 + 历史 + 当前问题</span></div><div class="flow-arrow">→</div><div class="flow-node core"><strong>LLM 第一次</strong><span>请求 read_file</span></div><div class="flow-arrow">→</div><div class="flow-node"><strong>ToolRegistry</strong><span>找工具、检查参数并读取文件</span></div><div class="flow-arrow">→</div><div class="flow-node"><strong>SessionStore</strong><span>保存工具请求和真实结果</span></div><div class="flow-arrow">→</div><div class="flow-node core"><strong>LLM 第二次</strong><span>根据 README 内容回答</span></div><div class="flow-arrow">→</div><div class="flow-node"><strong>SessionStore</strong><span>保存最终回答</span></div><div class="flow-arrow">→</div><div class="flow-node core"><strong>TurnResult</strong><span>把 reply 返回网页或 CLI</span></div></div></div>
+          <div class="two-col"><div class="panel"><h3>程序按时间顺序做了什么</h3><ol class="timeline"><li><b>入口创建临时请求数据</b><span>网页把 <code>message</code> 和 <code>session_id="session_tool_demo"</code> 放进 ChatRequest；CLI 则把同样两项直接交给 Runtime。</span></li><li><b>Runtime 找到目标 Session</b><span><code>SessionStore.get()</code> 从本地 JSON 读取这个会话。其他 Session 的聊天记录和 Workspace 都不会混进来。</span></li><li><b>先保存用户问题</b><span>Runtime 创建一条 <code>role="user"</code> 的 Message，并通过 <code>append_messages()</code> 写入 Session。即使后面的模型或工具失败，这个问题仍然存在。</span></li><li><b>准备第一次模型输入</b><span><code>ContextBuilder</code> 把系统规则、Workspace、历史消息和刚保存的问题合成 <code>messages</code> 列表。AgentLoop 同时把可用工具及其参数规则交给模型。</span></li><li><b>第一次询问模型</b><span>模型没有直接回答，而是返回 LLMResponse，其中包含 <code>read_file</code> 请求、参数和 <code>call_read_01</code>。这一步只是提出请求，还没有读取文件。</span></li><li><b>Runtime 执行工具</b><span>AgentLoop 把 LLMToolCall、session_id 和 turn_id 交回 Runtime。Runtime 根据 Session 找到 Workspace，再让 ToolRegistry 查找 read_file、检查参数和路径，最后真正读取 README.md。</span></li><li><b>把工具结果变成模型消息</b><span>执行结果先是 ToolResult，随后转换成 <code>role="tool"</code> 的 Message。它保留 <code>tool_call_id="call_read_01"</code>，因此模型知道这个结果回答的是哪一个请求。</span></li><li><b>成对保存工具请求和结果</b><span>SessionStore 一次写入 assistant Tool Call 和对应的 tool Message，避免聊天记录只留下请求却没有结果。</span></li><li><b>第二次询问模型</b><span>AgentLoop 再次调用模型。这次 messages 已经包含用户问题、工具请求和 README 的真实内容，所以模型可以据此组织最终答案。</span></li><li><b>保存并返回最终回答</b><span>第二次 LLMResponse 没有新的 Tool Call。AgentLoop 保存最终 assistant Message，返回 TurnResult；网页读取 <code>reply</code> 显示，CLI 则直接打印。</span></li></ol></div><div class="panel soft"><h3>各个对象怎样一步步传下去</h3><div class="relay"><div class="relay-item"><div class="relay-type">ChatRequest</div><div class="relay-value">只负责把网页输入带进来：<code>{message, session_id}</code>。它不会写进聊天记录。</div></div><div class="relay-item"><div class="relay-type">Session</div><div class="relay-value">由 session_id 找到，里面有历史消息和 Workspace。Runtime 用它确定“读哪个会话、到哪里找 README.md”。</div></div><div class="relay-item"><div class="relay-type">Message</div><div class="relay-value">用户文字变成 <code>role="user"</code> 的正式聊天消息，写入 Session 后再进入 ContextBuilder。</div></div><div class="relay-item"><div class="relay-type">list[Message]</div><div class="relay-value">ContextBuilder 生成的完整模型输入。AgentLoop 每完成一步，就把新的 assistant 或 tool Message 加到这个列表。</div></div><div class="relay-item"><div class="relay-type">LLMResponse</div><div class="relay-value">第一次包含 <code>tool_calls</code>；第二次包含最终回答文字。AgentLoop 根据有没有 tool_calls 决定继续循环还是结束。</div></div><div class="relay-item"><div class="relay-type">LLMToolCall</div><div class="relay-value">保存 <code>call_id</code>、工具名和参数。它从 AgentLoop 传给 Runtime，用来执行正确的工具。</div></div><div class="relay-item"><div class="relay-type">ToolExecution</div><div class="relay-value">Runtime 对这次执行的包装，里面带着原 call_id、工具名和 ToolResult。只读工具会立即得到结果，不会暂停审批。</div></div><div class="relay-item"><div class="relay-type">ToolResult → Message</div><div class="relay-value">ToolResult 表示程序内部的执行结果；<code>execution.message()</code> 再把它变成模型能读取的 tool Message。</div></div><div class="relay-item"><div class="relay-type">TurnResult</div><div class="relay-value">完整回合结束后的统一返回对象。本例中 <code>reply</code> 是最终答案，<code>pending_approvals=()</code> 表示没有等待审批。</div></div></div></div></div>
+          <details open><summary>Session JSON 最后按什么顺序保存消息</summary><div class="detail-body"><pre><code>messages = [
+  {"role":"user", "content":"读取 README.md，告诉我项目应该怎么启动。"},
+  {
+    "role":"assistant",
+    "content":"",
+    "tool_calls":[{
+      "id":"call_read_01",
+      "function":{"name":"read_file", "arguments":"{...}"}
+    }]
+  },
+  {
+    "role":"tool",
+    "tool_call_id":"call_read_01",
+    "name":"read_file",
+    "content":"{\"ok\":true,\"path\":\"README.md\",\"content\":\"...\"}"
+  },
+  {
+    "role":"assistant",
+    "content":"项目先安装依赖，再运行 python main.py 启动。"
+  }
+]</code></pre><div class="callout"><strong>最关键的理解</strong><p>第一次模型调用负责决定“要不要使用工具、使用哪个工具”；Runtime 才负责真正执行；第二次模型调用负责阅读工具结果并回答用户。两次模型调用、一次工具执行和三次保存动作，共同组成一个完整用户回合。</p></div></div></details>
+          <details><summary>其他只读工具怎样套用同一条链路</summary><div class="detail-body"><div class="relay"><div class="relay-item"><div class="relay-type">current_time</div><div class="relay-value">只把第 6 步换成“读取当前时间”，其余入口、Session、两次模型调用和最终返回都不变。</div></div><div class="relay-item"><div class="relay-type">list_files</div><div class="relay-value">第 6 步改为列出 Workspace 中的文件；模型第二次根据文件列表回答。</div></div><div class="relay-item"><div class="relay-type">read_file</div><div class="relay-value">第 6 步读取指定文件，正是本例使用的工具。</div></div><div class="relay-item"><div class="relay-type">read_memory</div><div class="relay-value">第 6 步按准确的记忆名称读取长期 Memory 正文，第二次模型调用再使用正文回答。</div></div></div></div></details>
+          <details><summary>找不到工具、参数错误和一次请求太多工具</summary><div class="detail-body"><div class="branch-grid"><div class="branch-box"><h4>模型请求了不存在的 Tool</h4><p><code>ToolRegistry.run()</code> 返回失败结果 <code>ToolResult.failure("Unknown tool")</code>。错误会交还给模型，整个 AgentLoop 不会因此直接崩溃。</p></div><div class="branch-box"><h4>参数缺失或类型错误</h4><p>程序按 JSON Schema，也就是工具参数格式规则，检查参数。失败后生成 ToolResult，让模型看到具体错误并尝试修正。</p></div><div class="branch-box danger"><h4>模型一次请求超过 5 个工具</h4><p>这一组工具一个都不执行，每个请求都收到相同失败结果。这样不会出现前几个执行了、后几个没有执行的混乱状态。</p></div><div class="branch-box warn"><h4>路径试图跑出 Workspace 或访问敏感文件</h4><p><code>Workspace.resolve()</code> 会拒绝用 <code>../</code> 返回上级目录、使用 Workspace 外的绝对路径，以及读取 .env、密钥、runtime_data 等敏感内容。</p></div></div></div></details>
+        </section>
+
+        <section class="scenario" id="call-6" data-search="Approval create_file overwrite_file edit_file write pending approve deny PendingTurn PendingCall approval_id tool_call_id workspace">
+          <div class="scenario-head"><div class="scenario-index">06</div><div><h2>写文件前先暂停，用户决定后继续原任务</h2><p>Approval 不是让用户批准后重新问一遍。程序会记住刚才进行到哪一步，用户决定后继续同一个 <code>turn_id</code>，并用原来的 <code>tool_call_id</code> 接上工具结果。</p><div class="coverage"><span class="tag accent">暂停并继续</span><span class="tag">Step 8</span></div></div></div>
+          <div class="case"><div class="case-main"><div class="case-label">用户输入</div><p class="prompt">在 workspace 中创建 study-plan.md，写入三天复习计划。</p><div class="case-label" style="margin-top:16px">模型请求</div><p><code>create_file(path="study-plan.md", content="...")</code></p></div><div class="case-side"><dl><dt>Turn ID</dt><dd>turn_write_4f10</dd><dt>Tool Call ID</dt><dd>call_create_01</dd><dt>Approval ID</dt><dd>approval_7c2ab614ef</dd></dl></div></div>
+          <div class="flow"><div class="flow-caption"><span>用户批准时的完整路径</span><span>同一个用户任务分成暂停前和批准后两段</span></div><div class="flow-row"><div class="flow-node core"><strong>LLM</strong><span>请求 create_file</span></div><div class="flow-arrow">→</div><div class="flow-node wait"><strong>Runtime 暂停</strong><span>生成 approval_id</span></div><div class="flow-arrow">→</div><div class="flow-node wait"><strong>用户批准</strong><span>记录“允许执行”</span></div><div class="flow-arrow">→</div><div class="flow-node"><strong>真正写文件</strong><span>得到 ToolResult</span></div><div class="flow-arrow">→</div><div class="flow-node"><strong>把请求和结果一起保存</strong><span>assistant Tool Call + tool result</span></div><div class="flow-arrow">→</div><div class="flow-node core"><strong>继续 AgentLoop</strong><span>仍使用原 turn_id</span></div><div class="flow-arrow">→</div><div class="flow-node"><strong>最终回答</strong><span>文件已经真实创建</span></div></div></div>
+          <div class="two-col"><div class="panel"><h3>程序暂停前做了什么</h3><ol class="timeline"><li><b>用户问题已经写入本地 JSON</b><span>这和普通聊天一致，因此原问题不会因为等待审批而丢失。</span></li><li><b>模型请求 create_file</b><span><code>AgentLoop</code> 读出工具名称、参数和 <code>tool_call_id</code>。</span></li><li><b>程序发现这是写操作</b><span><code>SafetyLevel.WRITE</code> 表示它可能修改文件，所以现在不能直接执行真正干活的函数。</span></li><li><b>创建等待执行的 ToolExecution</b><span>先保存 call_id、工具名、参数和新 approval_id，此时还没有 ToolResult。</span></li><li><b>用 PendingTurn 记住暂停位置</b><span>它保存模型刚才的 Tool Call 和同一批其他调用，只存在当前程序内存中。</span></li><li><b>把待审批 ID 返回给用户</b><span><code>pending_approvals</code> 交给 CLI 或网页显示。</span></li></ol></div><div class="panel soft"><h3>暂停时，哪些数据写进文件，哪些只放在内存</h3><div class="relay"><div class="relay-item"><div class="relay-type">本地 Session JSON</div><div class="relay-value">已经保存 user message，但还没有保存只有请求、没有结果的 assistant Tool Call。</div></div><div class="relay-item"><div class="relay-type">当前程序内存</div><div class="relay-value"><code>PendingTurn(...)</code> 记住暂停位置。程序重启后这部分会消失。</div></div><div class="relay-item"><div class="relay-type">ApprovalRequest</div><div class="relay-value">给 CLI 或网页看的审批数据，包含 approval_id、工具参数和 tool_call_id。</div></div><div class="relay-item"><div class="relay-type">CLI / 网页</div><div class="relay-value">只拿到可以展示和提交的 ID、工具名与参数，不直接持有内部 Python 对象。</div></div></div></div></div>
+          <details open><summary>用户批准和用户拒绝时分别会发生什么</summary><div class="detail-body"><div class="branch-grid"><div class="branch-box"><h4>用户批准</h4><ol><li>把审批状态改为 approved。</li><li>同一批所有请求都决定后，按模型原来的顺序执行允许的工具。</li><li>ToolResult 加上 approval_id 和 approval_status。</li><li>把模型的工具请求和全部工具结果一起写入 Session。</li><li>删除内存中的 PendingTurn，重新准备模型输入，继续原任务。</li></ol></div><div class="branch-box danger"><h4>用户拒绝</h4><ol><li>把审批状态改为 denied，并保存拒绝原因。</li><li>不执行真正写文件的函数。</li><li>生成 <code>ok:false</code> 的 ToolResult，把拒绝原因告诉模型。</li><li>把 Tool Call 和拒绝结果成对写入本地 Session。</li><li>模型看到真实拒绝结果后，解释没有执行，或提出其他办法。</li></ol></div></div></div></details>
+          <details><summary>创建、覆盖、局部修改，以及同一批多个审批</summary><div class="detail-body"><div class="data-table-wrap"><table class="data-table"><thead><tr><th>Tool</th><th>它具体做什么</th><th>成功后返回</th><th>常见失败</th></tr></thead><tbody><tr><td><code>create_file</code></td><td>只创建新文件，不会偷偷覆盖已有文件</td><td>path + action=created</td><td>文件已存在</td></tr><tr><td><code>overwrite_file</code></td><td>明确允许创建或完整覆盖文件</td><td>action=created/overwritten</td><td>路径越出 Workspace</td></tr><tr><td><code>edit_file</code></td><td>找到第一个完全相同的 old_text，再替换成 new_text</td><td>替换次数和剩余相同片段数</td><td>没有找到 old_text</td></tr></tbody></table></div><div class="callout warn"><strong>同一批有多个 Approval</strong><p><code>ApprovalFlow</code> 会先等用户把同一个 turn 的请求全部决定完，再按模型原顺序执行，避免只执行了一半。</p></div><div class="callout danger"><strong>程序重启时会发生什么</strong><p><code>PendingTurn</code> 和 <code>ApprovalRegistry</code> 只放在当前程序内存中。Runtime 关闭后待审批状态会消失，但已经写进 Session 的 user message 仍然存在。</p></div></div></details>
+        </section>
+
+        <section class="scenario" id="call-7" data-search="Shell new_shell run_command SessionShellPool persistent cwd pid timeout stdout stderr truncated execute approval workspace">
+          <div class="scenario-head"><div class="scenario-index">07</div><div><h2>Shell 为什么能记住上一条命令的状态</h2><p>这里的“持久 Shell”只是指：同一个 Session 会重复使用同一个 Shell 进程。前一条命令改变的当前目录和环境变量，可以被下一条命令继续使用。</p><div class="coverage"><span class="tag accent">多次暂停和继续</span><span class="tag">Step 8</span></div></div></div>
+          <div class="case"><div class="case-main"><div class="case-label">用户输入</div><p class="prompt">启动 Shell，进入项目子目录，设置环境变量，然后运行测试。</p><div class="case-label" style="margin-top:16px">可能产生的调用序列</div><p><code>new_shell → run_command → run_command</code></p></div><div class="case-side"><dl><dt>属于哪个会话</dt><dd>session_code</dd><dt>从哪个目录开始</dt><dd>当前 Session 的 Workspace</dd><dt>风险类型</dt><dd>execute，每次执行都要审批</dd></dl></div></div>
+          <div class="flow"><div class="flow-caption"><span>一个用户任务的多阶段循环</span><span>每个会执行命令的 Tool 都重新审批</span></div><div class="flow-row"><div class="flow-node wait"><strong>new_shell</strong><span>第 1 次审批</span></div><div class="flow-arrow">→</div><div class="flow-node"><strong>ShellManager</strong><span>启动或替换 Shell 进程</span></div><div class="flow-arrow">→</div><div class="flow-node core"><strong>LLM 继续</strong><span>决定下一条命令</span></div><div class="flow-arrow">→</div><div class="flow-node wait"><strong>run_command</strong><span>第 2 次审批</span></div><div class="flow-arrow">→</div><div class="flow-node"><strong>同一 Shell</strong><span>当前目录和环境变量延续</span></div><div class="flow-arrow">→</div><div class="flow-node core"><strong>LLM 总结</strong><span>解释命令是否成功和输出内容</span></div></div></div>
+          <div class="two-col"><div class="panel"><h3>程序怎样找到这个 Session 自己的 Shell</h3><ol class="timeline"><li><b>Runtime 准备执行已批准的工具</b><span>它先在内部记录当前正在处理的 <code>session_id</code>。</span></li><li><b>Shell Tool 询问 SessionShellPool</b><span>Pool 使用 Runtime 记录的会话 ID，不接受模型自己指定另一个 Session。</span></li><li><b>Pool 找到这个会话对应的 ShellManager</b><span>不同 Session 使用不同的 Shell 进程。</span></li><li><b>run_command 复用同一个进程</b><span>前一条命令产生的当前目录和环境变量可以影响下一条。</span></li><li><b>把命令结果交还给模型</b><span>模型能看到执行目录、退出码、正常输出、错误输出、是否超时和输出是否被截短。</span></li></ol></div><div class="panel soft"><h3>程序返回的命令结果</h3><pre><code>{
+  "ok": true,
+  "command": "python -m unittest discover -v",
+  "cwd": "tests",
+  "returncode": 0,
+  "stdout": "...",
+  "stderr": "",
+  "timeout": false,
+  "truncated": false,
+  "error": ""
+}</code></pre></div></div>
+          <details><summary>Shell 出错、超时或切换目录时会怎样</summary><div class="detail-body"><div class="branch-grid"><div class="branch-box danger"><h4>没有先 new_shell 就 run_command</h4><p>返回明确的失败 ToolResult，提示先创建 Shell，不会临时自动启动一个新进程。</p></div><div class="branch-box warn"><h4>当前目录 cwd 跑出 Workspace</h4><p>命令执行前后都会检查 cwd，也就是 Shell 当前目录。发现它已经跑到 Workspace 外面时，程序会关闭这个 Shell 并返回错误。</p></div><div class="branch-box danger"><h4>命令执行时间过长</h4><p>结果中的 <code>timeout=true</code> 表示超时；已经产生的正常输出 stdout 和报错输出 stderr 仍会一起返回。</p></div><div class="branch-box"><h4>输出过长</h4><p>程序只保留规定长度的 stdout 和 stderr。<code>truncated=true</code> 表示后面一部分因为过长没有返回。</p></div><div class="branch-box"><h4>再次 new_shell</h4><p>当前 Session 的旧 Shell 先退出，再从 Workspace 或它的子目录启动一个新 Shell。</p></div><div class="branch-box"><h4>切换 Workspace</h4><p>Runtime 关闭该 Session 的旧 Shell；其他 Session 的 Shell 不受影响。</p></div></div><div class="callout danger"><strong>这里的目录限制不等于彻底隔离</strong><p>程序会限制 Shell 的当前工作目录，并在执行前询问用户，但这不代表命令一定无法接触操作系统中的其他资源。运行不可信命令时，仍需要由容器或虚拟机提供更强的隔离。</p></div></div></details>
+        </section>
+
+        <section class="scenario" id="call-8" data-search="Gateway attachment upload metadata copy_attachment_to_workspace read_file create_file create_download downloadId downloadUrl session isolation 25 MiB">
+          <div class="scenario-head"><div class="scenario-index">08</div><div><h2>附件进入 Workspace，再生成下载入口</h2><p>上传、复制、读取、写入和下载是不同阶段。附件先留在 Session 附件区，只有用户批准后才复制到 Workspace。</p><div class="coverage"><span class="tag accent">从上传到下载的完整过程</span><span class="tag">Step 6</span><span class="tag">Step 8</span></div></div></div>
+          <div class="case"><div class="case-main"><div class="case-label">网页操作</div><p>在 <code>session_course</code> 上传 <code>课堂笔记.txt</code>。</p><div class="case-label" style="margin-top:16px">随后输入</div><p class="prompt">根据附件生成总结文件，并提供下载。</p></div><div class="case-side"><dl><dt>附件所属</dt><dd>session_course</dd><dt>Workspace 目标</dt><dd>materials/课堂笔记.txt</dd><dt>输出文件</dt><dd>output/课程总结.md</dd></dl></div></div>
+          <div class="flow"><div class="flow-caption"><span>从网页上传到网页下载</span><span>包含两次写操作审批</span></div><div class="flow-row"><div class="flow-node"><strong>Gateway 上传</strong><span>保存附件和基本信息</span></div><div class="flow-arrow">→</div><div class="flow-node wait"><strong>copy_attachment</strong><span>复制前审批</span></div><div class="flow-arrow">→</div><div class="flow-node"><strong>read_file</strong><span>读取 Workspace 副本</span></div><div class="flow-arrow">→</div><div class="flow-node wait"><strong>create_file</strong><span>写入前审批</span></div><div class="flow-arrow">→</div><div class="flow-node"><strong>create_download</strong><span>生成链接无需单独审批</span></div><div class="flow-arrow">→</div><div class="flow-node core"><strong>Gateway</strong><span>返回下载 ID 或 URL</span></div></div></div>
+          <div class="two-col"><div class="panel"><h3>按时间顺序</h3><ol class="timeline"><li><b>网页分块接收上传文件</b><span>每次读取 1 MiB，超过 25 MiB 就删除未完成文件并返回 413。</span></li><li><b>保存附件基本信息</b><span>文件名、大小、类型和上传时间写入这个 Session 自己的附件信息表。</span></li><li><b>ContextBuilder 只告诉模型附件列表</b><span>模型知道有哪些附件，但现在还不能把附件当作 Workspace 文件读取。</span></li><li><b>模型请求把附件复制进 Workspace</b><span>程序使用当前 <code>session_id</code> 找源附件，模型不能指定另一个 Session。</span></li><li><b>用户批准复制</b><span>目标路径必须在 Workspace 里面，复制后 read_file 才能读取。</span></li><li><b>模型生成总结并申请写文件</b><span>这是第二个会改变文件的操作，因此还要再审批一次。</span></li><li><b>创建临时下载入口</b><span>create_download 只生成下载 ID，不把整个文件正文发给模型。</span></li><li><b>浏览器真正下载</b><span>访问 <code>/api/downloads/{downloadId}</code> 后，由 Gateway 返回文件。</span></li></ol></div><div class="panel soft"><h3>同一个文件在四个阶段有不同身份</h3><div class="relay"><div class="relay-item"><div class="relay-type">UploadFile</div><div class="relay-value">网页正在上传时的临时对象，只在这一次 HTTP 请求期间存在。</div></div><div class="relay-item"><div class="relay-type">AttachmentEntry</div><div class="relay-value">保存附件名称、大小等信息，并且只属于一个 Session。</div></div><div class="relay-item"><div class="relay-type">Workspace File</div><div class="relay-value">用户批准复制后的真实文件，可以被读取、修改或交给 Shell 使用。</div></div><div class="relay-item"><div class="relay-type">DownloadEntry</div><div class="relay-value">保存下载 ID、文件位置、所属 Session 和过期时间。</div></div></div></div></div>
+          <details><summary>附件隔离、下载过期和程序重启</summary><div class="detail-body"><div class="branch-grid"><div class="branch-box danger"><h4>尝试访问其他 Session 的附件</h4><p>程序根据当前 session_id 和附件名找文件，所以另一个 Session 即使知道文件名也无法复制它。</p></div><div class="branch-box danger"><h4>目标路径跑到 Workspace 外面</h4><p>copy Tool 会拒绝这个路径，不会把附件写到其他目录。</p></div><div class="branch-box"><h4>下载入口过期</h4><p>下载 ID 默认一小时有效。列出或打开下载时，程序会先清理过期入口。</p></div><div class="branch-box warn"><h4>Gateway 重启</h4><p>下载 ID 只保存在当前程序内存中，所以旧链接会失效；真实 Workspace 文件仍在，可以重新生成链接。</p></div></div></div></details>
+        </section>
+
+        <section class="scenario" id="call-9" data-search="Scheduler task once periodic every history cancel run-due scheduled running interrupted waiting_approval TaskRun ScheduledTask">
+          <div class="scenario-head"><div class="scenario-index">09</div><div><h2>定时任务到点后，怎样进入正常聊天流程</h2><p><code>Scheduler</code> 只负责“什么时候执行”。到点后，它仍把任务文字交给同一个 Runtime，所以聊天历史、Memory、工具、压缩和审批规则全部照常使用。</p><div class="coverage"><span class="tag accent">由时间自动触发</span><span class="tag">Step 7</span></div></div></div>
+          <div class="case"><div class="case-main"><div class="case-label">创建任务</div><p><code>/task add in 30 | 总结当前会话并写入 status.md</code></p><div class="case-label" style="margin-top:16px">到期任务内容</div><p class="prompt">总结当前会话并写入 status.md</p></div><div class="case-side"><dl><dt>Task ID</dt><dd>task_4b91f0d8</dd><dt>Session ID</dt><dd>session_project</dd><dt>Run ID</dt><dd>run_90eafc12</dd></dl></div></div>
+          <div class="flow"><div class="flow-caption"><span>创建任务和到点执行是两个阶段</span><span>真正执行时仍使用 ClawRuntime</span></div><div class="flow-row"><div class="flow-node"><strong>创建 Task</strong><span>理解时间表达式并保存</span></div><div class="flow-arrow">→</div><div class="flow-node"><strong>Scheduler Worker</strong><span>发现任务到点并标记开始</span></div><div class="flow-arrow">→</div><div class="flow-node core"><strong>ClawRuntime</strong><span>接收任务文字和 task_id</span></div><div class="flow-arrow">→</div><div class="flow-node core"><strong>AgentLoop</strong><span>像普通聊天一样执行</span></div><div class="flow-arrow">→</div><div class="flow-node wait"><strong>可能等待 Approval</strong><span>有写操作时暂停</span></div><div class="flow-arrow">→</div><div class="flow-node"><strong>Task History</strong><span>记录成功、失败或等待</span></div></div></div>
+          <div class="two-col"><div class="panel"><h3>任务到点后的执行顺序</h3><ol class="timeline"><li><b>找出已经到点的任务</b><span>只选择状态为 scheduled、已经到时间、当前没有运行且没有等待审批的任务。</span></li><li><b>记录这次执行已经开始</b><span>history 新增一条 TaskRun，并在当前程序内存中把 task_id 标为 running。</span></li><li><b>把任务文字交给 Runtime</b><span>content 当作用户输入，task.session_id 决定写回哪个会话，task_id 用来关联任务历史。</span></li><li><b>进入普通 AgentLoop</b><span>所以定时任务同样可以读取聊天历史、Memory 和 Skill，也可以调用工具。</span></li><li><b>根据 TurnResult 记录结果</b><span>最终回答记为 succeeded；异常记为 failed；需要审批则记为 waiting_approval。</span></li><li><b>清除“当前正在运行”标记</b><span>无论成功或失败，都从当前程序内存的 running 集合移除。</span></li><li><b>周期任务安排下一次时间</b><span>用本次完成时间加 interval 得到 next_run_at，避免同一个任务重叠执行。</span></li></ol></div><div class="panel soft"><h3>任务数据怎么一步步传递</h3><div class="relay"><div class="relay-item"><div class="relay-type">ScheduledTask</div><div class="relay-value">保存任务文字、所属 Session、下次时间、任务类型、状态和历史。</div></div><div class="relay-item"><div class="relay-type">TaskRun</div><div class="relay-value">记录某一次真实执行的开始时间、结束时间、成功或失败以及结果。</div></div><div class="relay-item"><div class="relay-type">TurnResult</div><div class="relay-value"><code>task_id="task_4b91f0d8"</code> 让审批结束后还能找到正确任务。</div></div><div class="relay-item"><div class="relay-type">Session</div><div class="relay-value">任务文字和模型回答进入 session_project，用户之后聊天时可以看到。</div></div></div></div></div>
+          <details><summary>一次性任务、周期任务、取消、重启和审批</summary><div class="detail-body"><div class="data-table-wrap"><table class="data-table"><thead><tr><th>情况</th><th>程序怎样记录</th><th>之后会怎样</th></tr></thead><tbody><tr><td>一次性任务成功</td><td>task.status=done，run.outcome=succeeded</td><td>不再触发</td></tr><tr><td>一次性任务失败</td><td>task.status=failed，run.outcome=failed</td><td>保留错误，不再自动运行</td></tr><tr><td>周期任务完成</td><td>task.status 重新变为 scheduled</td><td>完成时间 + interval 后再运行</td></tr><tr><td>用户取消</td><td>只能取消还没有开始的 scheduled 任务</td><td>变成 cancelled，不再运行</td></tr><tr><td>运行时程序突然关闭</td><td>文件里任务仍是 scheduled，这次没有结束时间</td><td>重启后显示 interrupted，到点任务可以重跑</td></tr><tr><td>等待 Approval</td><td>当前程序内存中标为 waiting_approval</td><td>用户决定后继续，并补完同一条 TaskRun</td></tr></tbody></table></div><div class="callout warn"><strong>哪些状态重启后还在，哪些只在程序运行时存在</strong><p><code>scheduled/done/failed/cancelled</code> 会写进任务文件，重启后还在。<code>running/waiting_approval</code> 只存在当前程序内存中，<code>interrupted</code> 是重启后根据未完成记录显示出来的结果。</p></div></div></details>
+        </section>
+
+        <section class="scenario" id="call-10" data-search="Skill course-report material-summary presentation-outline explicit auto load_skill approval SkillInvocation usage SKILL.md workspace update">
+          <div class="scenario-head"><div class="scenario-index">10</div><div><h2>Skill 驱动的课程报告综合调用</h2><p>Skill 只给当前回合补充工作方法。真正读取材料、写文件和创建下载仍通过已有 Tool 与 Approval，不会产生第二套 Agent。</p><div class="coverage"><span class="tag accent">最终综合案例</span><span class="tag">Step 9</span><span class="tag">Step 5-8</span></div></div></div>
+          <div class="case"><div class="case-main"><div class="case-label">用户明确指定 Skill</div><p class="prompt">/skill course-report 根据 workspace 中的材料生成 2000 字课程报告，保存为 output/report.md。</p><div class="case-label" style="margin-top:16px">最终效果</div><p>模型按照 Skill 中的工作方法生成报告，通过写文件审批保存，并可继续创建下载入口。</p></div><div class="case-side"><dl><dt>使用哪个 Skill</dt><dd>course-report</dd><dt>由谁选择</dt><dd>用户明确指定，代码中记为 <code>explicit</code></dd><dt>使用记录保存到</dt><dd>当前 Session 的 <code>skillUsage</code> 字段</dd></dl></div></div>
+          <div class="flow"><div class="flow-caption"><span>Skill 只增加工作方法，真正执行仍由 Runtime 负责</span><span>用户明确指定的路径</span></div><div class="flow-row"><div class="flow-node"><strong>SkillLoader</strong><span>读取 Skill 内容</span></div><div class="flow-arrow">→</div><div class="flow-node core"><strong>Skill Prompt</strong><span>工作说明 + 用户任务</span></div><div class="flow-arrow">→</div><div class="flow-node core"><strong>AgentLoop</strong><span>进入正常模型和工具流程</span></div><div class="flow-arrow">→</div><div class="flow-node"><strong>read/list Tool</strong><span>读取参考材料</span></div><div class="flow-arrow">→</div><div class="flow-node wait"><strong>create_file</strong><span>写文件前请求审批</span></div><div class="flow-arrow">→</div><div class="flow-node"><strong>SkillUsage</strong><span>记录来源、结果和路径</span></div></div></div>
+          <div class="two-col"><div class="panel"><h3>用户明确指定 Skill 时的完整顺序</h3><ol class="timeline"><li><b>CLI 或 Gateway 给出 Skill 名称</b><span>用户已经明确要求使用它，所以不需要再为加载 Skill 单独审批。</span></li><li><b>SkillLoader 重新查看 skills 目录</b><span>先确认名称存在，再读取 <code>SKILL.md</code> 中的工作说明，以及 <code>assets</code> 和 <code>references</code> 文件夹中的辅助材料。</span></li><li><b>准备 selected_skill Prompt</b><span>也就是把 Skill 名称、用途、具体工作方法和用户任务合成一份文字说明。</span></li><li><b>进入普通 send_message_result</b><span>同时带上 <code>SkillInvocation</code> 对象，记录这个 Skill 是用户选的还是模型选的。</span></li><li><b>AgentLoop 使用已有工具</b><span>读取材料不需要审批，但保存报告必须审批。</span></li><li><b>整个任务完成后记录使用情况</b><span>保存所属 Session、任务、选择来源、结果和输出路径。</span></li></ol></div><div class="panel soft"><h3>模型自动选择 Skill 时有什么不同</h3><div class="relay"><div class="relay-item"><div class="relay-type">Skill 目录</div><div class="relay-value">普通请求中，模型先只看到 Skill 名称和用途简介。</div></div><div class="relay-item"><div class="relay-type">LLMToolCall</div><div class="relay-value">模型认为某个 Skill 相关时，会请求 <code>load_skill(name, reason)</code>，其中 reason 是选择理由。</div></div><div class="relay-item"><div class="relay-type">风险类型</div><div class="relay-value"><code>context_extension</code> 是代码中的类型名，意思是“准备给模型增加一份新的工作说明”，所以要先询问用户。</div></div><div class="relay-item"><div class="relay-type">SkillInvocation</div><div class="relay-value"><code>source="auto"</code> 表示这个 Skill 是模型选择的；<code>reason</code> 保存模型给出的理由。</div></div><div class="relay-item"><div class="relay-type">用户决定后</div><div class="relay-value">批准后才读取完整 Skill；拒绝后就不加载，也不会把这个 Skill 记为已使用。</div></div></div></div></div>
+          <details open><summary>三个内置 Skill 与最终组合关系</summary><div class="detail-body"><div class="branch-grid"><div class="branch-box"><h4>course-report</h4><p>生成课程论文、总结或实验报告草稿，通常需要读取材料并通过 Update Tool 保存 Markdown。</p></div><div class="branch-box"><h4>material-summary</h4><p>读取 workspace 中学习材料、笔记或调研资料，输出结构化总结。</p></div><div class="branch-box"><h4>presentation-outline</h4><p>根据主题和材料生成课堂展示大纲、讲稿提纲或 PPT 页面结构。</p></div><div class="branch-box warn"><h4>统一边界</h4><p>Skill 不直接写文件、不直接执行 Shell，也不绕过 Session、Compaction 或 Approval。</p></div></div><pre><code>Gateway / CLI
+  → send_skill_message(name, task, session_id)
+  → SkillLoader.content(name)
+  → send_message_result(skill_prompt, session_id, SkillInvocation)
+  → ContextBuilder + AgentLoop
+  → ToolRegistry
+  → ApprovalFlow
+  → Workspace file / DownloadEntry
+  → SessionStore.record_skill_usage(...)</code></pre></div></details>
+        </section>
+
+        <section class="chapter" id="operations">
+          <div class="chapter-head"><h2>这些管理命令不会发给模型</h2><p>创建会话、查看 Memory、取消任务等操作可以由程序直接完成，不需要让 LLM 判断。CLI 或 Gateway 会直接调用对应的本地数据管理模块。</p></div>
+          <div class="operation-groups">
+            <div class="operation-group"><h3>CLI 的开始、使用与退出</h3><div class="operation-list"><div class="operation"><code>/help</code><span>显示内部命令清单</span></div><div class="operation"><code>/exit</code><span>正常结束命令行对话</span></div><div class="operation"><code>/quit</code><span>与 /exit 等价</span></div><div class="operation"><code>Ctrl+C</code><span>中断当前输入并继续显示提示</span></div><div class="operation"><code>EOF</code><span>输入流结束后退出</span></div><div class="operation"><code>普通文本</code><span>才会进入 Runtime 和 LLM</span></div></div></div>
+            <div class="operation-group"><h3>Session</h3><div class="operation-list"><div class="operation"><code>/session new</code><span>创建 JSON，不改变其他入口选择</span></div><div class="operation"><code>/session list</code><span>按 updatedAt 返回摘要</span></div><div class="operation"><code>/session switch</code><span>仅调用方改变当前选择</span></div><div class="operation"><code>/session show</code><span>读取当前详情</span></div><div class="operation"><code>/session rename</code><span>修改 title 并保存</span></div><div class="operation"><code>/session delete</code><span>清理 Session、Approval 和 Shell</span></div></div></div>
+            <div class="operation-group"><h3>Memory</h3><div class="operation-list"><div class="operation"><code>/memory add</code><span>生成 key、摘要并保存</span></div><div class="operation"><code>/memory list</code><span>列目录，不加载全部正文</span></div><div class="operation"><code>/memory show</code><span>按 key 读取正文</span></div><div class="operation"><code>/memory set</code><span>重新摘要并覆盖</span></div><div class="operation"><code>/memory delete</code><span>删除对应 Memory 文件</span></div><div class="operation"><code>read_memory</code><span>模型按需读取，属于只读 Tool</span></div></div></div>
+            <div class="operation-group"><h3>Workspace 与 Approval</h3><div class="operation-list"><div class="operation"><code>/workspace show</code><span>读取 Session.workspace</span></div><div class="operation"><code>/workspace set</code><span>保存新路径并关闭旧 Shell</span></div><div class="operation"><code>/approval list</code><span>列当前进程 pending 请求</span></div><div class="operation"><code>/approval approve</code><span>执行 Tool 并恢复回合</span></div><div class="operation"><code>/approval deny</code><span>生成拒绝 ToolResult</span></div><div class="operation"><code>/compact</code><span>强制当前 Session 压缩</span></div></div></div>
+            <div class="operation-group"><h3>Scheduler</h3><div class="operation-list"><div class="operation"><code>/task add time</code><span>创建一次性 Task</span></div><div class="operation"><code>/task add in</code><span>按秒延迟执行</span></div><div class="operation"><code>/task add every</code><span>创建周期 Task</span></div><div class="operation"><code>/task list</code><span>读取展示状态</span></div><div class="operation"><code>/task history</code><span>查看全部 TaskRun</span></div><div class="operation"><code>/task cancel</code><span>取消未来触发</span></div><div class="operation"><code>/task run-due</code><span>立即检查到期任务</span></div></div></div>
+            <div class="operation-group"><h3>Skill</h3><div class="operation-list"><div class="operation"><code>/skill list</code><span>列出名称和用途简介</span></div><div class="operation"><code>/skill show</code><span>显示基本信息</span></div><div class="operation"><code>/skill name task</code><span>由用户明确指定 Skill</span></div><div class="operation"><code>/skill usage</code><span>查看当前 Session 的使用记录</span></div><div class="operation"><code>load_skill</code><span>由模型自动选择，需要审批</span></div></div></div>
+            <div class="operation-group"><h3>Gateway 与文件</h3><div class="operation-list"><div class="operation"><code>POST /api/chat</code><span>执行一次完整聊天任务</span></div><div class="operation"><code>attachments</code><span>上传、列出 Session 附件</span></div><div class="operation"><code>downloads</code><span>列出、打开临时下载入口</span></div><div class="operation"><code>sessions</code><span>创建、查看、重命名、删除</span></div><div class="operation"><code>tasks</code><span>创建、列出、取消</span></div><div class="operation"><code>skills</code><span>列出、查看、由用户指定运行</span></div></div></div>
+          </div>
+        </section>
+
+        <section class="chapter" id="coverage">
+          <div class="chapter-head"><h2>PDF Step 0-9 覆盖索引</h2><p>正文不按 Step 排列，但所有要求都能反向定位到至少一条完整调用路径。</p></div>
+          <div class="data-table-wrap"><table class="data-table coverage-table"><thead><tr><th>PDF</th><th>要求主题</th><th>对应完整调用案例</th></tr></thead><tbody><tr><td>Step 0</td><td>配置、最小 LLM、错误处理</td><td>案例 01</td></tr><tr><td>Step 1</td><td>CLI Loop、多轮历史、退出与失败</td><td>案例 01、02</td></tr><tr><td>Step 2</td><td>多 Session、本地保存、Context Builder</td><td>案例 02，管理调用 Session 组</td></tr><tr><td>Step 3</td><td>System、Soul、Memory</td><td>案例 03，管理调用 Memory 组</td></tr><tr><td>Step 4</td><td>自动/手动压缩、失败保护</td><td>案例 04</td></tr><tr><td>Step 5</td><td>只读 Tool、工具列表、Agent Loop</td><td>案例 05</td></tr><tr><td>Step 6</td><td>Gateway、Web UI、附件隔离</td><td>案例 01、02、08</td></tr><tr><td>Step 7</td><td>一次性/周期 Task、历史、取消</td><td>案例 09</td></tr><tr><td>Step 8</td><td>Workspace、文件修改、Shell、下载与审批</td><td>案例 06、07、08</td></tr><tr><td>Step 9</td><td>Skill 列表、用户指定/模型自动选择、使用记录</td><td>案例 10</td></tr><tr><td>总要求 11</td><td>全部入口复用同一 Runtime</td><td>全局骨架与案例 01、09、10</td></tr></tbody></table></div>
+        </section>
+
+        <section class="chapter" id="files">
+          <div class="chapter-head"><h2>按调用顺序阅读代码</h2><p>先读入口与 Runtime，再读 AgentLoop 和协议对象，最后进入具体 Store 与 Tool。不要从某个 Tool 文件反向猜整个系统。</p></div>
+          <div class="code-map">
+            <a class="code-link" href="../main.py"><strong>main.py</strong><span>CLI、单次调用、Gateway 启动分流</span></a>
+            <a class="code-link" href="../sjtuclaw/cli/commands.py"><strong>cli/commands.py</strong><span>内部命令与交互 Loop</span></a>
+            <a class="code-link" href="../sjtuclaw/gateway/app.py"><strong>gateway/app.py</strong><span>接收网页 JSON 请求，并把程序错误转换成 HTTP 错误</span></a>
+            <a class="code-link" href="../sjtuclaw/runtime/runtime.py"><strong>runtime/runtime.py</strong><span>总协调器和资源组装</span></a>
+            <a class="code-link" href="../sjtuclaw/runtime/agent_loop.py"><strong>runtime/agent_loop.py</strong><span>LLM、Tool、最终文本循环</span></a>
+            <a class="code-link" href="../sjtuclaw/runtime/approval_flow.py"><strong>runtime/approval_flow.py</strong><span>收集用户决定，把 Tool Call 和结果配对保存，再继续原任务</span></a>
+            <a class="code-link" href="../sjtuclaw/runtime/models.py"><strong>runtime/models.py</strong><span>TurnResult、ToolExecution、SkillInvocation</span></a>
+            <a class="code-link" href="../sjtuclaw/context/builder.py"><strong>context/builder.py</strong><span>把系统规则、长期记忆目录、摘要和 Session 消息按顺序放进模型请求</span></a>
+            <a class="code-link" href="../sjtuclaw/context/compaction.py"><strong>context/compaction.py</strong><span>压缩拆分、摘要验证、协议边界</span></a>
+            <a class="code-link" href="../sjtuclaw/sessions/store.py"><strong>sessions/store.py</strong><span>读取和保存每个 Session 的本地 JSON 文件</span></a>
+            <a class="code-link" href="../sjtuclaw/tools/base.py"><strong>tools/base.py</strong><span>定义工具风险、工具结果、工具列表和 Workspace 路径限制</span></a>
+            <a class="code-link" href="../sjtuclaw/approval.py"><strong>approval.py</strong><span>在当前程序内存中记住待审批操作和暂停位置</span></a>
+            <a class="code-link" href="../sjtuclaw/scheduler/runner.py"><strong>scheduler/runner.py</strong><span>到期 Task 进入 Runtime</span></a>
+            <a class="code-link" href="../sjtuclaw/scheduler/store.py"><strong>scheduler/store.py</strong><span>ScheduledTask、TaskRun 与状态</span></a>
+            <a class="code-link" href="../sjtuclaw/skills/loader.py"><strong>skills/loader.py</strong><span>Skill 扫描、索引、正文与资源</span></a>
+            <a class="code-link" href="../sjtuclaw/shell.py"><strong>shell.py</strong><span>会话级持久 Shell 与输出协议</span></a>
+          </div>
+          <div class="callout" style="margin-top:22px"><strong>答辩时可以这样概括</strong><p>SJTUClaw 的关键不是功能数量，而是 CLI、网页、定时任务、工具和 Skill 都把明确的 session_id 交给同一个 ClawRuntime。之后由同一套模块准备模型输入、调用模型与工具、询问审批，并把结果保存到正确的 Session。</p></div>
+        </section>
+
+        <footer class="footer"><p>本页以当前仓库实现为准。PDF Step 只用于检查需求是否覆盖，正文按一次请求从开始到结束的完整过程组织。</p></footer>
+      </article>
+    </main>
+  </div>
+  <button class="back-top" id="backTop" type="button" aria-label="返回顶部">↑</button>
+  <script>
+    (() => {
+      const root = document.documentElement;
+      const themeButton = document.getElementById('themeToggle');
+      const detailsButton = document.getElementById('detailsToggle');
+      const search = document.getElementById('search');
+      const searchStatus = document.getElementById('searchStatus');
+      const emptySearch = document.getElementById('emptySearch');
+      const scenarios = [...document.querySelectorAll('.scenario')];
+      const details = [...document.querySelectorAll('details')];
+      const backTop = document.getElementById('backTop');
+      const navLinks = [...document.querySelectorAll('.toc a')];
+      const storedTheme = localStorage.getItem('sjtuclaw-call-guide-theme');
+
+      if (storedTheme === 'dark' || storedTheme === 'light') root.dataset.theme = storedTheme;
+      else if (matchMedia('(prefers-color-scheme: dark)').matches) root.dataset.theme = 'dark';
+
+      themeButton.addEventListener('click', () => {
+        const next = root.dataset.theme === 'dark' ? 'light' : 'dark';
+        root.dataset.theme = next;
+        localStorage.setItem('sjtuclaw-call-guide-theme', next);
+      });
+
+      let expanded = false;
+      detailsButton.addEventListener('click', () => {
+        expanded = !expanded;
+        details.forEach(item => { item.open = expanded; });
+        detailsButton.textContent = expanded ? '收起细节' : '展开细节';
+      });
+
+      search.addEventListener('input', () => {
+        const query = search.value.trim().toLocaleLowerCase('zh-CN');
+        let visible = 0;
+        scenarios.forEach(section => {
+          const haystack = `${section.dataset.search || ''} ${section.textContent}`.toLocaleLowerCase('zh-CN');
+          const match = !query || haystack.includes(query);
+          section.hidden = !match;
+          if (match) visible += 1;
+        });
+        searchStatus.textContent = query ? `找到 ${visible} 条完整调用路径` : '';
+        emptySearch.classList.toggle('visible', visible === 0);
+      });
+
+      backTop.addEventListener('click', () => scrollTo({top: 0, behavior: 'smooth'}));
+
+      const heroObserver = new IntersectionObserver(entries => {
+        const heroVisible = entries.some(entry => entry.isIntersecting);
+        backTop.classList.toggle('visible', !heroVisible);
+      }, {threshold: .05});
+      heroObserver.observe(document.querySelector('.hero'));
+
+      const observer = new IntersectionObserver(entries => {
+        const visible = entries.filter(entry => entry.isIntersecting).sort((a, b) => b.intersectionRatio - a.intersectionRatio)[0];
+        if (!visible) return;
+        navLinks.forEach(link => link.classList.toggle('active', link.getAttribute('href') === `#${visible.target.id}`));
+      }, {rootMargin: '-18% 0px -72% 0px', threshold: [0, .2, .6]});
+      document.querySelectorAll('section[id]').forEach(section => observer.observe(section));
+
+      const beforePrint = () => details.forEach(item => { item.dataset.printOpen = item.open ? '1' : '0'; item.open = true; });
+      const afterPrint = () => details.forEach(item => { item.open = item.dataset.printOpen === '1'; delete item.dataset.printOpen; });
+      addEventListener('beforeprint', beforePrint);
+      addEventListener('afterprint', afterPrint);
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,15 @@
+[project]
+name = "dd-sjtuclaw"
+version = "0.1.0"
+description = "A small SJTUClaw agent runtime using the SJTU model API."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "fastapi>=0.110.0",
+    "openai>=1.0.0",
+    "python-multipart>=0.0.9",
+    "uvicorn>=0.27.0",
+]
+
+[tool.uv]
+package = false

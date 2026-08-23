@@ -1,0 +1,460 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="SJTUClaw Runtime 模块讲解：职责、生命周期、消息路径、工具调用、审批恢复与代码阅读顺序。">
+  <title>SJTUClaw Runtime 讲解</title>
+  <style>
+    :root {
+      --page: #f4f7f6;
+      --paper: #ffffff;
+      --ink: #17211f;
+      --muted: #5f6d69;
+      --line: #d7e0dd;
+      --soft: #eef4f1;
+      --teal: #087e6b;
+      --teal-dark: #055b4e;
+      --teal-soft: #dcefe9;
+      --amber: #a86100;
+      --amber-soft: #fff1d6;
+      --red: #b33737;
+      --red-soft: #fde8e7;
+      --blue: #2c5fa9;
+      --blue-soft: #e6effd;
+      --code: #16221f;
+      --code-ink: #e9f3ef;
+      --shadow: 0 12px 36px rgba(32, 57, 49, .08);
+      --radius: 8px;
+      --sidebar: 270px;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; scroll-padding-top: 28px; }
+    body {
+      margin: 0;
+      background: var(--page);
+      color: var(--ink);
+      font: 16px/1.78 "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+    }
+    a { color: var(--teal-dark); text-decoration-thickness: 1px; text-underline-offset: 3px; }
+    a:hover { color: var(--teal); }
+    code, pre, .mono { font-family: "Cascadia Mono", Consolas, monospace; }
+    code { padding: .1em .34em; border-radius: 4px; background: var(--soft); color: #075c4e; font-size: .9em; }
+    pre { overflow: auto; margin: 16px 0; padding: 17px 19px; border-radius: var(--radius); background: var(--code); color: var(--code-ink); line-height: 1.65; font-size: 13px; }
+    pre code { padding: 0; background: transparent; color: inherit; font-size: 1em; }
+    h1, h2, h3 { line-height: 1.25; letter-spacing: 0; }
+    h1 { margin: 8px 0 14px; font-size: 42px; }
+    h2 { margin: 0 0 14px; font-size: 26px; }
+    h3 { margin: 25px 0 8px; font-size: 18px; }
+    p { margin: 10px 0; }
+    ul, ol { padding-left: 24px; }
+    li + li { margin-top: 5px; }
+
+    .topline { height: 5px; background: var(--teal); }
+    .shell { display: grid; grid-template-columns: var(--sidebar) minmax(0, 1fr); max-width: 1520px; margin: 0 auto; }
+    .sidebar {
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      padding: 32px 23px;
+      border-right: 1px solid var(--line);
+      background: var(--paper);
+      overflow-y: auto;
+    }
+    .mark { display: flex; align-items: center; gap: 10px; margin-bottom: 30px; }
+    .mark-box { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 6px; background: var(--teal); color: #fff; font: 700 14px/1 monospace; }
+    .mark strong { display: block; font-size: 14px; }
+    .mark small { display: block; color: var(--muted); font-size: 11px; }
+    .nav-label { margin: 18px 8px 7px; color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+    .toc { list-style: none; padding: 0; margin: 0; }
+    .toc a { display: block; padding: 5px 8px; border-radius: 5px; color: var(--muted); text-decoration: none; font-size: 13px; }
+    .toc a:hover { background: var(--soft); color: var(--ink); }
+    .sidebar-note { margin: 28px 8px 0; padding-top: 17px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+
+    main { min-width: 0; padding: 44px clamp(24px, 5vw, 78px) 100px; }
+    .document { max-width: 960px; }
+    .eyebrow { color: var(--teal); font: 700 12px/1.2 monospace; letter-spacing: .08em; text-transform: uppercase; }
+    .lead { max-width: 760px; color: var(--muted); font-size: 18px; }
+    .path { margin-top: 19px; color: var(--muted); font-size: 13px; }
+    .path code { color: var(--teal-dark); }
+    section { margin-top: 54px; padding-top: 2px; }
+    .section-intro { max-width: 810px; color: var(--muted); }
+
+    .callout { margin: 20px 0; padding: 15px 17px; border-left: 4px solid var(--teal); background: var(--teal-soft); }
+    .callout.warn { border-color: var(--amber); background: var(--amber-soft); }
+    .callout.danger { border-color: var(--red); background: var(--red-soft); }
+    .callout strong { display: block; margin-bottom: 3px; }
+
+    .flow { margin: 22px 0; padding: 19px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--paper); box-shadow: var(--shadow); }
+    .flow-title { margin-bottom: 13px; color: var(--muted); font-size: 12px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; }
+    .flow-row { display: flex; align-items: stretch; gap: 8px; flex-wrap: wrap; }
+    .node { flex: 1 1 135px; min-width: 120px; padding: 12px; border: 1px solid var(--line); border-radius: 6px; background: #fbfdfc; }
+    .node b { display: block; font-size: 14px; }
+    .node span { display: block; color: var(--muted); font-size: 12px; line-height: 1.5; }
+    .node.runtime { border-color: #7ebcae; background: var(--teal-soft); }
+    .node.agent { border-color: #9eb9e4; background: var(--blue-soft); }
+    .node.approval { border-color: #e6bc75; background: var(--amber-soft); }
+    .arrow { align-self: center; color: var(--muted); font-size: 22px; }
+    .branch { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; margin-top: 12px; }
+    .branch > div { padding: 13px; border-radius: 6px; background: var(--soft); font-size: 14px; }
+    .branch .approval-path { background: var(--amber-soft); }
+
+    .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin: 20px 0; }
+    .item { padding: 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--paper); }
+    .item h3 { margin: 0 0 7px; font-size: 16px; }
+    .item p { margin: 0; color: var(--muted); font-size: 14px; }
+    .item.runtime-card { border-top: 3px solid var(--teal); }
+    .item.agent-card { border-top: 3px solid var(--blue); }
+    .item.approval-card { border-top: 3px solid var(--amber); }
+    .item.storage-card { border-top: 3px solid #72837e; }
+
+    .comparison { width: 100%; border-collapse: collapse; margin: 18px 0; background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+    .comparison th, .comparison td { padding: 12px 14px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+    .comparison th { background: var(--soft); font-size: 13px; }
+    .comparison tr:last-child td { border-bottom: 0; }
+
+    .steps { list-style: none; counter-reset: steps; padding: 0; margin: 20px 0; }
+    .steps li { position: relative; min-height: 46px; padding: 0 0 20px 52px; }
+    .steps li::before { counter-increment: steps; content: counter(steps); position: absolute; left: 0; top: 0; display: grid; place-items: center; width: 31px; height: 31px; border-radius: 50%; background: var(--teal); color: #fff; font: 700 13px/1 monospace; }
+    .steps li::after { content: ""; position: absolute; left: 15px; top: 34px; bottom: 0; width: 1px; background: var(--line); }
+    .steps li:last-child::after { display: none; }
+    .steps b { display: block; }
+    .steps span { color: var(--muted); font-size: 14px; }
+
+    details { margin: 12px 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--paper); }
+    summary { padding: 13px 16px; cursor: pointer; font-weight: 700; }
+    details > div { padding: 0 16px 14px; color: var(--muted); }
+    .type { display: inline-block; padding: 1px 7px; border-radius: 999px; background: var(--soft); color: var(--teal-dark); font: 700 11px/1.6 monospace; }
+    .read-order { display: grid; grid-template-columns: 52px 1fr; gap: 12px; align-items: start; margin: 12px 0; }
+    .read-order .num { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 6px; background: var(--teal-soft); color: var(--teal-dark); font-weight: 800; }
+    .read-order p { margin: 0; color: var(--muted); }
+    footer { margin-top: 70px; padding-top: 18px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
+
+    @media (max-width: 900px) {
+      .shell { display: block; }
+      .sidebar { position: static; width: auto; height: auto; padding: 18px 22px; border-right: 0; border-bottom: 1px solid var(--line); }
+      .mark { margin-bottom: 10px; }
+      .sidebar .toc, .nav-label, .sidebar-note { display: none; }
+      main { padding: 32px 22px 70px; }
+      h1 { font-size: 34px; }
+    }
+    @media (max-width: 620px) {
+      body { font-size: 15px; }
+      .grid, .branch { grid-template-columns: 1fr; }
+      .flow-row { display: grid; grid-template-columns: 1fr; }
+      .arrow { justify-self: center; transform: rotate(90deg); }
+      .comparison { font-size: 13px; }
+      .comparison th, .comparison td { padding: 9px; }
+      pre { padding: 14px; font-size: 12px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="topline"></div>
+  <div class="shell">
+    <aside class="sidebar" aria-label="目录">
+      <div class="mark">
+        <div class="mark-box">RT</div>
+        <div><strong>SJTUClaw</strong><small>Runtime 阅读地图</small></div>
+      </div>
+      <nav>
+        <p class="nav-label">先建立地图</p>
+        <ul class="toc">
+          <li><a href="#purpose">Runtime 是什么</a></li>
+          <li><a href="#boundary">职责边界</a></li>
+          <li><a href="#lifetime">对象与数据的生命周期</a></li>
+        </ul>
+        <p class="nav-label">核心流程</p>
+        <ul class="toc">
+          <li><a href="#init">启动时：__init__</a></li>
+          <li><a href="#message">普通消息路径</a></li>
+          <li><a href="#tools">工具调用路径</a></li>
+          <li><a href="#approval">审批与恢复</a></li>
+        </ul>
+        <p class="nav-label">读代码时</p>
+        <ul class="toc">
+          <li><a href="#result">TurnResult</a></li>
+          <li><a href="#interfaces">三个外部入口</a></li>
+          <li><a href="#reading">推荐阅读顺序</a></li>
+          <li><a href="#questions">常见误解</a></li>
+        </ul>
+      </nav>
+      <p class="sidebar-note">范围：<code>sjtuclaw/runtime/</code><br>重点：解释 Runtime 如何协调其他模块，而不是逐行翻译源码。</p>
+    </aside>
+
+    <main>
+      <article class="document">
+        <header>
+          <div class="eyebrow">Architecture note · Runtime</div>
+          <h1>Runtime：SJTUClaw 的总协调器</h1>
+          <p class="lead">Runtime 不是模型，不是工具，也不是 session 文件。它负责把一次用户请求交给正确的模块，并把结果完整地带回 CLI、网页或 Scheduler。</p>
+          <p class="path">重点文件：<code>sjtuclaw/runtime/runtime.py</code> · <code>agent_loop.py</code> · <code>approval_flow.py</code> · <code>models.py</code> · <code>trace.py</code></p>
+        </header>
+
+        <section id="purpose">
+          <h2>1. Runtime 要解决的是什么问题</h2>
+          <p class="section-intro">用户只会看到“发一条消息，得到一个回答”。但系统内部要处理历史会话、上下文、LLM、工具、审批、文件、shell、定时任务等很多事。Runtime 的价值，是让外层入口不必知道这些细节。</p>
+          <div class="callout">
+            <strong>一句话定义</strong>
+            Runtime 是“收到一个用户动作后，决定先找谁、结果存哪里、下一步继续什么”的业务协调器。
+          </div>
+          <div class="flow">
+            <div class="flow-title">用户看到的一次请求，内部经过的主路径</div>
+            <div class="flow-row">
+              <div class="node"><b>CLI / Gateway / Scheduler</b><span>给出用户文本和 session_id</span></div>
+              <div class="arrow">→</div>
+              <div class="node runtime"><b>ClawRuntime</b><span>取 session、组织流程、协调模块</span></div>
+              <div class="arrow">→</div>
+              <div class="node agent"><b>AgentLoop</b><span>LLM 与工具消息循环</span></div>
+              <div class="arrow">→</div>
+              <div class="node"><b>TurnResult</b><span>回复、审批状态、压缩信息</span></div>
+            </div>
+          </div>
+          <p>因此外层通常只需要调用：</p>
+          <pre><code>result = runtime.send_message_result(
+    user_input="帮我看看 README.md",
+    session_id="session_abc",
+)</code></pre>
+          <p>CLI、网页和定时任务都能走同一个入口，不会各自复制“读历史、调模型、处理工具”的逻辑。</p>
+        </section>
+
+        <section id="boundary">
+          <h2>2. Runtime 的职责边界</h2>
+          <p class="section-intro">理解 Runtime 的最佳方法，不是问“它做了哪些函数”，而是先问“哪些事由它协调，哪些事不由它亲自完成”。</p>
+          <div class="grid">
+            <div class="item runtime-card"><h3>ClawRuntime</h3><p>对外入口。创建并持有各组件；处理一次消息、审批决定、workspace 切换、Memory 写入等完整业务动作。</p></div>
+            <div class="item agent-card"><h3>AgentLoop</h3><p>只负责 LLM ↔ 工具消息的循环。它知道模型请求了工具，但不亲自决定审批或寻找 workspace。</p></div>
+            <div class="item approval-card"><h3>ApprovalFlow</h3><p>收集用户批准或拒绝的决定；同批决定齐全后执行批准项、批量写回 session，再恢复 AgentLoop。</p></div>
+            <div class="item storage-card"><h3>Store / Tool / Loader</h3><p>各自负责数据持久化、具体工具执行、Memory/Skill 加载。Runtime 调用它们，但不替代它们。</p></div>
+          </div>
+          <table class="comparison">
+            <thead><tr><th>问题</th><th>负责者</th><th>Runtime 的角色</th></tr></thead>
+            <tbody>
+              <tr><td>session 消息如何保存到硬盘？</td><td><code>SessionStore</code></td><td>在正确时机调用它</td></tr>
+              <tr><td>模型何时继续思考？</td><td><code>AgentLoop</code></td><td>向它提供上下文和工具执行回调</td></tr>
+              <tr><td>工具是否需要审批？</td><td>Runtime + <code>Tool.safety_level</code></td><td>创建 <code>ApprovalRequest</code> 或直接执行</td></tr>
+              <tr><td>怎样写文件或运行 shell？</td><td>具体 Tool handler</td><td>找到正确 workspace 对应的 ToolRegistry</td></tr>
+              <tr><td>批准后怎样续跑原任务？</td><td><code>ApprovalFlow</code></td><td>提供恢复 AgentLoop 的回调</td></tr>
+            </tbody>
+          </table>
+          <div class="callout warn"><strong>不要把 Runtime 理解成“万能实现类”</strong>它确实是总入口，但它的正常工作方式是协调其他对象，而不是把 LLM、文件操作、存储逻辑全部写在自己内部。</div>
+        </section>
+
+        <section id="lifetime">
+          <h2>3. 两种“存在”：内存对象和持久化数据</h2>
+          <p>初学时最容易把 Runtime、Session、Approval 混为一谈。它们活在不同地方，生命周期也不同。</p>
+          <table class="comparison">
+            <thead><tr><th>东西</th><th>主要在哪里</th><th>程序重启后</th><th>它保存什么</th></tr></thead>
+            <tbody>
+              <tr><td><code>ClawRuntime</code></td><td>Python 进程内存</td><td>对象消失，启动时新建</td><td>各组件引用、ToolRegistry 缓存、ShellPool 等运行资源</td></tr>
+              <tr><td><code>AgentLoop</code></td><td>Python 进程内存</td><td>对象消失，启动时新建</td><td>LLM 客户端、Store、工具回调等依赖</td></tr>
+              <tr><td><code>Session</code></td><td>内存对象 + 磁盘文件</td><td>从磁盘恢复</td><td>消息、摘要、归档消息、workspace、Skill 使用记录</td></tr>
+              <tr><td><code>PendingTurn</code></td><td>Runtime 进程内存</td><td>直接消失，不恢复旧审批</td><td>尚未闭合的完整 assistant/tool 批次；ApprovalRequest 只是从中生成的界面快照</td></tr>
+              <tr><td><code>TurnResult</code></td><td>一次方法返回值</td><td>不会单独恢复</td><td>当前边界的回复/待审批/压缩/任务信息</td></tr>
+            </tbody>
+          </table>
+          <div class="callout"><strong>关键结论</strong>Runtime 不保存“当前 session”。CLI 在自己的 <code>ShellState</code> 中记住当前选择；Gateway 则由每个 HTTP 请求携带 <code>session_id</code>。</div>
+        </section>
+
+        <section id="init">
+          <h2>4. 启动时：<code>ClawRuntime.__init__()</code></h2>
+          <p class="section-intro">Runtime 通常在进程启动时创建一次。它的构造函数不是在处理用户消息，而是在把后续需要的长期组件连接起来。</p>
+          <pre><code>runtime = ClawRuntime(
+    LLMClient(model=args.model),
+    workspace=args.workspace,
+)</code></pre>
+          <p>构造后，Runtime 持有的关系可以概括成：</p>
+          <div class="flow">
+            <div class="flow-title">依赖关系：Runtime 组装，子模块各司其职</div>
+            <div class="flow-row">
+              <div class="node runtime"><b>ClawRuntime</b><span>唯一业务门面</span></div>
+              <div class="arrow">→</div>
+              <div class="node agent"><b>AgentLoop</b><span>获得 LLM、SessionStore、工具执行回调</span></div>
+              <div class="arrow">→</div>
+              <div class="node approval"><b>ApprovalFlow</b><span>获得 ApprovalRegistry 与执行/恢复回调</span></div>
+            </div>
+          </div>
+          <p>最值得注意的是两个“回调注入”：</p>
+          <pre><code>self.agent_loop = AgentLoop(
+    execute_tool=self._execute_tool,
+    stage_pending_turn=self._stage_pending_turn,
+    ...
+)
+
+self.approval_flow = ApprovalFlow(
+    execute=self._execute_approved_tool,
+    resume=self._resume_after_approval,
+    ...
+)</code></pre>
+          <p>这表示：<code>AgentLoop</code> 和 <code>ApprovalFlow</code> 需要 Runtime 做某些事情，但不需要反过来 <code>import ClawRuntime</code>。它们只调用 Runtime 注入的函数。</p>
+        </section>
+
+        <section id="message">
+          <h2>5. 正常消息：<code>send_message_result()</code></h2>
+          <p class="section-intro">这是最重要的公开入口。用户发一条消息时，CLI/Gateway/Scheduler 最终都会来到这里。</p>
+          <ol class="steps">
+            <li><b>读取 Session</b><span>通过 <code>session_id</code> 从 <code>SessionStore</code> 读取目标会话。</span></li>
+            <li><b>检查是否已有待审批请求</b><span>同一 session 有未处理审批时，不允许插入新用户消息，避免同一个 Session 同时存在两个 active turn。</span></li>
+            <li><b>必要时压缩旧历史</b><span>若历史过长，Runtime 调压缩逻辑，更新 <code>session.summary</code> 和 <code>archived_messages</code>。</span></li>
+            <li><b>把用户字符串变成 Message 并立即保存</b><span><code>{"role": "user", "content": user_input}</code> 先写入 session，LLM 调用失败时也能追溯用户输入。</span></li>
+            <li><b>构造完整上下文</b><span>加入稳定提示、Soul、摘要、历史消息、Skill 索引、Memory 目录、附件说明、workspace 信息。</span></li>
+            <li><b>调用 AgentLoop.run()</b><span>Runtime 只交给它已经准备好的 <code>messages</code> 和本轮元数据。</span></li>
+            <li><b>包装最终 TurnResult</b><span>把本轮发生的 <code>compaction_summary</code> 与 AgentLoop 的回复/审批状态一起交给外层。</span></li>
+          </ol>
+          <pre><code>user_input: str
+  ↓
+user_message: Message
+  ↓ 保存到 Session
+messages: list[Message]
+  ↓
+AgentLoop.run(...)
+  ↓
+TurnResult</code></pre>
+          <div class="callout"><strong>这一段没有“当前会话”全局变量</strong>Runtime 每次都显式接收 <code>session_id</code>，所以同一个 Runtime 对象可以服务多个 session。</div>
+        </section>
+
+        <section id="tools">
+          <h2>6. 模型请求工具：谁来决定下一步</h2>
+          <p>模型请求工具后，<code>AgentLoop</code> 不直接调用 Tool handler，而是回调：</p>
+          <pre><code>self.execute_tool(
+    step, call, session_id, turn_id,
+    user_task, origin_task_id, skill_invocation,
+)</code></pre>
+          <p>这个函数实际指向 Runtime 的 <code>_execute_tool()</code>。Runtime 在这里完成“执行策略”判断。</p>
+          <div class="flow">
+            <div class="flow-title">Runtime._execute_tool() 的两个分支</div>
+            <div class="flow-row">
+              <div class="node agent"><b>LLMToolCall</b><span>例如 read_file 或 overwrite_file</span></div>
+              <div class="arrow">→</div>
+              <div class="node runtime"><b>_execute_tool()</b><span>找 session 的 workspace 与 ToolRegistry</span></div>
+            </div>
+            <div class="branch">
+              <div><b>只读 / 下载工具</b><br>直接 <code>tools.run(...)</code>，得到 <code>ToolResult</code>，包装为 <code>ToolExecution(result=...)</code>。</div>
+              <div class="approval-path"><b>写文件 / shell / 自动加载 Skill</b><br>不执行工具；生成进程内 approval_id，包装为 <code>ToolExecution(approval_id=...)</code>，随后随整批进入 PendingTurn。</div>
+            </div>
+          </div>
+          <p><code>ToolExecution</code> 是 AgentLoop 处理一批工具调用时的中间类型：</p>
+          <table class="comparison">
+            <thead><tr><th>状态</th><th>包含什么</th><th>含义</th></tr></thead>
+            <tbody>
+              <tr><td>已执行</td><td><code>result: ToolResult</code></td><td>可以转换成 <code>role="tool"</code> Message；整批无审批时立即提交，有审批时随 PendingTurn 暂存。</td></tr>
+              <tr><td>待审批</td><td><code>approval_id: str</code></td><td>工具还没有执行，AgentLoop 必须暂停。</td></tr>
+            </tbody>
+          </table>
+        </section>
+
+        <section id="approval">
+          <h2>7. 审批：暂停不是阻塞，恢复不是重做</h2>
+          <p class="section-intro">这是这个项目最容易混淆、也最值得讲清楚的流程。高风险工具不会让 AgentLoop 一直卡在内存里等待用户；它会先返回，再由后续的批准动作恢复。</p>
+          <div class="flow">
+            <div class="flow-title">审批路径</div>
+            <div class="flow-row">
+              <div class="node agent"><b>AgentLoop.run #1</b><span>模型请求高风险工具</span></div>
+              <div class="arrow">→</div>
+              <div class="node runtime"><b>Runtime</b><span>把完整批次登记为唯一的 PendingTurn</span></div>
+              <div class="arrow">→</div>
+              <div class="node approval"><b>TurnResult</b><span>waiting_approval = true</span></div>
+            </div>
+            <div class="flow-row" style="margin-top:12px">
+              <div class="node"><b>用户 approve / deny</b><span>CLI 命令或 HTTP 请求</span></div>
+              <div class="arrow">→</div>
+              <div class="node approval"><b>ApprovalFlow.decide()</b><span>先收集决定；整批齐全后统一处理</span></div>
+              <div class="arrow">→</div>
+              <div class="node agent"><b>AgentLoop.run #2</b><span>看见工具结果后继续思考</span></div>
+            </div>
+          </div>
+          <h3><code>ApprovalFlow.decide()</code> 做的事</h3>
+          <ol>
+            <li>从进程内 <code>ApprovalRegistry</code> 读取最新请求，记录本次 approved / denied 决定，但暂不执行某一个批准工具。</li>
+            <li>若同一批 assistant tool calls 还有审批未决定，则继续返回 waiting 状态，Session 磁盘文件保持不变。</li>
+            <li>全部决定齐全后，按模型原始顺序执行批准项，并为拒绝项构造失败 <code>ToolResult</code>。</li>
+            <li>把暂存的 assistant 消息和全部 <code>role="tool"</code> 消息作为一个完整批次写入 Session，每个结果仍使用原来的 <code>tool_call_id</code> 配对。</li>
+            <li>删除内存中的 PendingTurn，调用 <code>Runtime._resume_after_approval()</code> 重建上下文，再次运行 AgentLoop。</li>
+          </ol>
+          <div class="callout warn"><strong>为什么同一批多个审批要全部决定后才恢复？</strong>因为模型一次提出的多个 tool call 应该一起拥有结果。只处理第一个就继续，会让模型在第二个结果未知的情况下推理。</div>
+          <h3>批准时，控制流到底去了哪里？</h3>
+          <pre><code>ApprovalFlow.decide(request)
+  → ApprovalRegistry.record_decision(...)
+  → 最后一个决定完成时 _resolve_turn(...)
+  → Runtime._execute_approved_tool(request)   # 仅 approved
+  → assistant + 全部 tool messages 批量写入 Session
+  → Runtime._resume_after_approval(pending_turn)
+  → AgentLoop.run(...)</code></pre>
+          <div class="callout danger"><strong>进程重启意味着取消旧审批</strong>PendingTurn 和 Scheduler 的 waiting_approval 标记都只在内存，ApprovalRequest 只是按需生成的快照。重启后它们消失；Session 里仍只有此前已完成的消息以及已经保存的用户输入，不会恢复旧工具审批，也不会留下缺少 tool result 的 assistant tool_calls。</div>
+        </section>
+
+        <section id="result">
+          <h2>8. Runtime 对外返回：<code>TurnResult</code></h2>
+          <p>外层 UI 不需要理解内部每一个 <code>Message</code>、<code>ApprovalRequest</code> 或 <code>ToolResult</code>。它主要看 Runtime 返回的这个统一结果。</p>
+          <pre><code>@dataclass(frozen=True)
+class TurnResult:
+    reply: str
+    pending_approvals: tuple[str, ...] = ()
+    compaction_summary: str = ""
+    task_id: str = ""</code></pre>
+          <table class="comparison">
+            <thead><tr><th>字段</th><th>谁写入</th><th>给谁看</th></tr></thead>
+            <tbody>
+              <tr><td><code>reply</code></td><td>正常结束时来自 LLM；等待审批时来自程序生成的提示</td><td>CLI / Gateway / Scheduler</td></tr>
+              <tr><td><code>pending_approvals</code></td><td>AgentLoop / ApprovalFlow</td><td>界面据此展示或继续等待审批</td></tr>
+              <tr><td><code>compaction_summary</code></td><td>Runtime 在消息开始前压缩历史时写入</td><td>外层了解本轮发生过压缩</td></tr>
+              <tr><td><code>task_id</code></td><td>Scheduler 触发时由 <code>origin_task_id</code> 透传</td><td>定时任务记录本次运行结果</td></tr>
+            </tbody>
+          </table>
+          <div class="callout"><strong>判定当前是否结束</strong><code>result.waiting_approval</code> 等价于 <code>bool(result.pending_approvals)</code>。为真表示“任务正常暂停，尚非最终答复”。</div>
+        </section>
+
+        <section id="interfaces">
+          <h2>9. 三个外部入口，复用同一个 Runtime</h2>
+          <p>“复用同一套 Runtime”不是指 CLI 和网页共享某个当前 session 变量，而是指它们调用同一套业务方法。</p>
+          <div class="grid">
+            <div class="item"><h3>CLI</h3><p><code>ShellState</code> 在当前命令行进程内记住用户选中的 <code>session_id</code>，再调用 Runtime。</p></div>
+            <div class="item"><h3>Gateway</h3><p>浏览器保留当前选择；每个 HTTP 请求显式传入 <code>session_id</code>，后端调用同一个 Runtime。</p></div>
+            <div class="item"><h3>Scheduler</h3><p>定时任务给出自己的 session_id 和 task_id；Runtime 照常执行，只把 task_id 透传回 TurnResult。</p></div>
+            <div class="item"><h3>它们不该做的事</h3><p>不直接调用 LLM，不自己拼上下文，不自己绕过审批，也不各自执行 Tool handler。</p></div>
+          </div>
+          <div class="callout danger"><strong>Runtime 不是 session 的“当前选择器”</strong>这正是它能服务多个会话、多个入口的原因。选择哪个 session 是入口层的职责；处理该 session 的业务流程才是 Runtime 的职责。</div>
+        </section>
+
+        <section id="reading">
+          <h2>10. 自己读源码时的顺序</h2>
+          <p class="section-intro">不要从 <code>runtime.py</code> 第一行硬读到最后一行。按下面顺序读，比较容易始终知道“这一段在整个流程中的位置”。</p>
+          <div class="read-order"><div class="num">1</div><div><b><code>runtime/models.py</code></b><p>先记住 <code>TurnResult</code>、<code>ToolExecution</code>、<code>SkillInvocation</code> 分别表示什么。</p></div></div>
+          <div class="read-order"><div class="num">2</div><div><b><code>runtime/agent_loop.py</code> 的 <code>run()</code></b><p>抓住两种提交时机：完整批次写入 Session；含审批的未闭合批次交给 Runtime 暂存。</p></div></div>
+          <div class="read-order"><div class="num">3</div><div><b><code>runtime/runtime.py</code> 的 <code>send_message_result()</code></b><p>理解普通用户消息如何进入 AgentLoop。</p></div></div>
+          <div class="read-order"><div class="num">4</div><div><b><code>runtime/runtime.py</code> 的 <code>_execute_tool()</code></b><p>理解 Runtime 怎样区分直接执行与创建审批。</p></div></div>
+          <div class="read-order"><div class="num">5</div><div><b><code>runtime/approval_flow.py</code> 的 <code>decide()</code></b><p>理解批准或拒绝后，结果怎样写回 session，任务怎样恢复。</p></div></div>
+          <div class="read-order"><div class="num">6</div><div><b><code>runtime/runtime.py</code> 的 <code>_resume_after_approval()</code></b><p>最后把“第二次 AgentLoop.run()”和前面的审批流程连起来。</p></div></div>
+        </section>
+
+        <section id="questions">
+          <h2>11. 常见误解</h2>
+          <details>
+            <summary>Runtime 是不是存在硬盘里的东西？</summary>
+            <div>不是。<code>ClawRuntime</code> 是内存中的 Python 对象。它会调用 Store 把 Session 等长期事实写到硬盘，但 Approval 和未完成 PendingTurn 只保存在当前 Runtime 内存中。</div>
+          </details>
+          <details>
+            <summary>每次发消息都会创建新的 Runtime 吗？</summary>
+            <div>不是。通常进程启动时创建一个 Runtime，之后每次消息调用它的 <code>send_message_result()</code>。CLI 退出或 Uvicorn 关闭时，Runtime 才会关闭并释放 shell 等资源。</div>
+          </details>
+          <details>
+            <summary>审批后为什么要第二次 run，不能从原来的 while 循环继续吗？</summary>
+            <div>当前设计选择“暂停后返回”，让 CLI/Gateway 不必一直占着一个等待中的函数调用。当前进程仍在时，Runtime 用 PendingTurn 保留续跑所需信息；审批完成后从已提交的完整工具批次重建上下文。若进程重启，则该未完成 turn 被取消，不再续跑。</div>
+          </details>
+          <details>
+            <summary>AgentLoop 为什么不能自己执行工具？</summary>
+            <div>它不知道 session 对应的 workspace、shell、附件和审批存储应如何取得。让 Runtime 提供 <code>execute_tool</code> 回调，可以保持 AgentLoop 只关注 LLM 协议循环。</div>
+          </details>
+          <details>
+            <summary>TurnResult 和 ToolResult 有什么根本区别？</summary>
+            <div><code>ToolResult</code> 是一个工具的执行结果；<code>TurnResult</code> 是一次对外可见处理边界的结果。一次 TurnResult 内部可能经历多个 ToolResult。</div>
+          </details>
+        </section>
+
+        <footer>本文对应当前项目的 Runtime 结构。建议阅读源码时，一次只沿一条流程追踪：普通消息、只读工具、审批工具，三条都走通后再看 Skill、压缩和 Scheduler 的分支。</footer>
+      </article>
+    </main>
+  </div>
+</body>
+</html>
